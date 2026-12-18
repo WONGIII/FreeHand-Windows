@@ -10,6 +10,11 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, Callable
 
+try:                                   # imported as freehand.runtime.imagefiles
+    from . import atomicio
+except ImportError:                    # run as a script (container mode): its own directory holds the siblings
+    import atomicio  # type: ignore[no-redef]
+
 
 PREFIX = "freehand-image:"
 DIRECTORY = "image-blobs"
@@ -77,7 +82,7 @@ def _store(home: Path, data: bytes) -> str:
         try:
             with file:
                 file.write(data)
-            os.replace(file.name, target)
+            atomicio.replace(file.name, target)
         finally:
             Path(file.name).unlink(missing_ok=True)
     return PREFIX + digest

@@ -39,7 +39,7 @@ from freehand import (__version__, attachments, connections, export, mcp, modeli
                       workbench)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
-from freehand.runtime import auth, providers
+from freehand.runtime import atomicio, auth, providers
 from freehand.runtime.agent import plan_signs
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -378,7 +378,7 @@ class Hub:
         its session.json, as its title is."""
         c = self.controller(sid)
         path = c.dir / "session.json"
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(atomicio.read_text(path))
         if on:
             data[name] = True
         else:

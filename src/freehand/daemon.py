@@ -20,7 +20,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from freehand.runtime import auth, pylaunch
+from freehand.runtime import atomicio, auth, pylaunch
 
 # a server with nothing running and no page open this long ends (FREEHAND_WEB_IDLE_S: for tests)
 IDLE_S = float(os.environ.get("FREEHAND_WEB_IDLE_S") or 600)
@@ -41,14 +41,7 @@ def _detached() -> dict[str, Any]:
 
 def _replace(tmp: Path, path: Path) -> None:
     """os.replace, retried briefly on Windows where a reader holding web.json open makes the swap fail."""
-    for attempt in range(20):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if os.name != "nt" or attempt == 19:
-                raise
-            time.sleep(0.05)
+    atomicio.replace(tmp, path)
 
 
 def build_id() -> str:
@@ -70,9 +63,9 @@ def build_id() -> str:
 
 def read_state() -> dict[str, Any] | None:
     try:
-        state = json.loads(state_path().read_text(encoding="utf-8"))
+        state = json.loads(atomicio.read_text(state_path()))
         return state if isinstance(state, dict) and state.get("url") and state.get("token") else None
-    except (FileNotFoundError, ValueError):
+    except (OSError, ValueError):
         return None
 
 
@@ -122,7 +115,7 @@ def ensure(cwd: Path) -> dict[str, Any]:
     log_path = auth.home() / "web.log"
     try:
         if log_path.exists() and log_path.stat().st_size > 5_000_000:
-            os.replace(log_path, auth.home() / "web.log.1")
+            atomicio.replace(log_path, auth.home() / "web.log.1")
     except OSError:
         pass
     log_fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)

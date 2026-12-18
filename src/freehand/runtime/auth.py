@@ -28,8 +28,9 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 try:                                   # imported as freehand.runtime.auth
-    from . import filelock
+    from . import atomicio, filelock
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
+    import atomicio  # type: ignore[no-redef]
     import filelock  # type: ignore[no-redef]
 
 try:
@@ -154,7 +155,7 @@ class Store:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        atomicio.replace(tmp, path)
         os.chmod(path, 0o600)
 
     def save(self, data: dict[str, Any]) -> None:

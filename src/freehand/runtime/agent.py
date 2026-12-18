@@ -30,7 +30,6 @@ import json
 import os
 import random
 import re
-import shutil
 import socket
 import ssl
 import subprocess
@@ -53,6 +52,7 @@ try:                                   # imported as freehand.runtime.agent
     from . import calltrace as _trace
     from . import imagefiles as _images
     from . import filelock
+    from . import atomicio as _atomicio
     from . import shell as _shell
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -64,6 +64,7 @@ except ImportError:                    # run as a script (container mode): its o
     import calltrace as _trace  # noqa: E402
     import imagefiles as _images  # noqa: E402
     import filelock  # noqa: E402
+    import atomicio as _atomicio  # noqa: E402
     import shell as _shell  # noqa: E402
 # Re-exported: the stream helpers live with the providers.
 StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamInterrupted
@@ -339,16 +340,14 @@ def sha(data: bytes) -> str:
 
 def read_json(path: Path, default: Any) -> Any:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(_atomicio.read_text(path))
     except FileNotFoundError:
         return default
 
 
 def write_json(path: Path, data: Any) -> bytes:
     raw = (json.dumps(data, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_bytes(raw)
-    os.replace(tmp, path)
+    _atomicio.write_bytes(path, raw)
     return raw
 
 
@@ -902,7 +901,7 @@ class Agent:
     def load_config(self) -> None:
         p = self.h / "config.json"
         try:
-            raw = p.read_bytes()
+            raw = _atomicio.read_bytes(p)
         except FileNotFoundError:
             raw = write_json(p, DEFAULT_CONFIG)
         try:
@@ -1020,14 +1019,14 @@ class Agent:
         self.meta["transcript_sha"] = self.transcript_sha
         # An edited transcript becomes "last good" only once the API has accepted it; a crashed turn never does.
         if good and not self.edited_pending:
-            shutil.copyfile(self.h / "transcript.json", self.state_dir / "transcript.last_good.json")
+            _atomicio.copyfile(self.h / "transcript.json", self.state_dir / "transcript.last_good.json")
 
     def load_transcript_if_edited(self, when: str = "before the call") -> None:
         """Adopt an edited transcript.json. Items appended since the file was written (this turn's model output and tool
         results, when the edit happened mid-turn through bash) are kept after the edited items."""
         p = self.h / "transcript.json"
         try:
-            raw = p.read_bytes()
+            raw = _atomicio.read_bytes(p)
         except FileNotFoundError:
             return
         if sha(raw) == self.transcript_sha:
@@ -1074,7 +1073,7 @@ class Agent:
         if not theirs or theirs == self.transcript_sha:
             return False
         try:
-            if sha((self.h / "transcript.json").read_bytes()) != theirs:
+            if sha(_atomicio.read_bytes(self.h / "transcript.json")) != theirs:
                 return False
         except FileNotFoundError:
             return False
@@ -1095,7 +1094,7 @@ class Agent:
         self.edited_pending = bool(self.meta.get("transcript_edit_pending"))
         p = self.h / "transcript.json"
         if p.exists():
-            raw = p.read_bytes()
+            raw = _atomicio.read_bytes(p)
             try:
                 self.items = json.loads(raw.decode("utf-8"))["items"]
                 self.transcript_sha = sha(raw)

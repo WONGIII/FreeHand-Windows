@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from freehand import modelmetadata
-from freehand.runtime import auth, filelock, imagefiles, providers
+from freehand.runtime import atomicio, auth, filelock, imagefiles, providers
 from freehand.runtime import shell as _shell
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
@@ -160,7 +160,7 @@ def read_settings() -> dict[str, Any]:
     that nothing goes on as if the settings were the defaults (and nothing writes over what is in the file)."""
     path = settings_path()
     try:
-        text = path.read_text(encoding="utf-8")
+        text = atomicio.read_text(path)
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeDecodeError) as exc:
@@ -228,9 +228,8 @@ def _settings_lock() -> Iterator[None]:
 
 def _atomic_write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
-    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    raw = (json.dumps(data, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
+    atomicio.write_bytes(path, raw)
 
 
 def write_settings(data: dict[str, Any]) -> None:
@@ -608,14 +607,14 @@ def project_path(info: dict[str, Any]) -> str | None:
 
 def info(d: Path) -> dict[str, Any]:
     try:
-        data = json.loads((d / "session.json").read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
+        data = json.loads(atomicio.read_text(d / "session.json"))
+    except (OSError, ValueError):
         return {}
     if not isinstance(data, dict):
         return {}
     try:
-        meta = json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
+        meta = json.loads(atomicio.read_text(d / ".state" / "meta.json"))
+    except (OSError, ValueError):
         meta = {}
     if not isinstance(meta, dict):
         meta = {}
@@ -623,10 +622,10 @@ def info(d: Path) -> dict[str, Any]:
     data["updated"] = (d / ".state" / "meta.json").stat().st_mtime if meta else (d / "session.json").stat().st_mtime
     # when the person last sent a message: what lists are ordered by, so a session does not move while it works
     try:
-        records = json.loads((d / "messages.json").read_text(encoding="utf-8"))
+        records = json.loads(atomicio.read_text(d / "messages.json"))
         data["asked"] = float(records[-1]["time"]) if records else 0.0
         data["has_messages"] = bool(records)
-    except (FileNotFoundError, ValueError, KeyError, TypeError, IndexError):
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
         data["asked"], data["has_messages"] = 0.0, False
     data["asked"] = data["asked"] or data["updated"]
     data["title"] = data.get("title") or first_user_text(d)
@@ -638,8 +637,8 @@ def info(d: Path) -> dict[str, Any]:
 def _transcript_items(d: Path) -> list[dict[str, Any]]:
     """Read transcript.json whether wrapped in {"items": [...]} or edited as a bare list."""
     try:
-        data = json.loads((d / "transcript.json").read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError, OSError):
+        data = json.loads(atomicio.read_text(d / "transcript.json"))
+    except (OSError, ValueError):
         return []
     items = data.get("items") if isinstance(data, dict) else data
     if not isinstance(items, list):
@@ -717,8 +716,8 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
         shutil.copy2(d / "log" / "journal.jsonl", new / "log" / "journal.jsonl")
     meta = {}
     try:
-        meta = json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
+        meta = json.loads(atomicio.read_text(d / ".state" / "meta.json"))
+    except (OSError, ValueError):
         pass
     if rewind_users is not None:                    # what came after, taken back as a rewind takes it back
         with open(new / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
@@ -726,8 +725,8 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
                                 "users": rewind_users}) + "\n")
     if messages is None:
         try:
-            messages = json.loads((d / "messages.json").read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError):
+            messages = json.loads(atomicio.read_text(d / "messages.json"))
+        except (OSError, ValueError):
             messages = []
     _atomic_write_json(new / "messages.json", messages)
     (new / ".state").mkdir(exist_ok=True)
@@ -780,7 +779,7 @@ def _move_to_trash(d: Path) -> Path:
 
 def set_title(d: Path, title: str) -> None:
     path = d / "session.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(atomicio.read_text(path))
     data["title"] = title
     _atomic_write_json(path, data)
 
@@ -802,14 +801,14 @@ def auto_title(d: Path) -> str | None:
 
     from freehand import export
     from freehand.runtime.agent import Agent
-    if json.loads((d / "session.json").read_text(encoding="utf-8")).get("title"):
+    if json.loads(atomicio.read_text(d / "session.json")).get("title"):
         return None
     entries = list(export.timeline(d))
     asked = next((e["text"] for e in entries if e["kind"] == "user" and not e.get("queued")), "").strip()
     said = next((e["text"] for e in entries if e["kind"] == "assistant"), "").strip()
     if not asked:
         return None
-    cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+    cfg = json.loads(atomicio.read_text(d / "config.json"))
     with tempfile.TemporaryDirectory(prefix="freehand-title-") as td:
         h = Path(td) / "title"
         h.mkdir()
@@ -827,7 +826,7 @@ def auto_title(d: Path) -> str | None:
         except Exception:  # noqa: BLE001  -- a name is a nicety: any failure leaves the session as it was
             return None
     title = clean_title(reply)
-    if not title or calls or json.loads((d / "session.json").read_text(encoding="utf-8")).get("title"):
+    if not title or calls or json.loads(atomicio.read_text(d / "session.json")).get("title"):
         return None                                   # named by the person meanwhile: theirs stays
     set_title(d, title)
     return title
@@ -848,8 +847,8 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     meta = s.get("meta") or {}
     cfg: dict[str, Any] = {}
     try:
-        cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
+        cfg = json.loads(atomicio.read_text(d / "config.json"))
+    except (OSError, ValueError):
         pass
     out = [f"# {s.get('title') or d.name}", "",
            f"Freehand session `{d.name}` · {s.get('cwd')} · {cfg.get('provider', 'openai-responses')} "

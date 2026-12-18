@@ -424,19 +424,19 @@ def test_an_interrupted_save_leaves_the_previous_session_files(kind, tmp_path, i
     c = hub.create(None)
     c.save_messages([{"text": "first"}])
     session.set_title(c.dir, "Before")
-    real_write = Path.write_text
+    real_write = Path.write_bytes
 
     def cut_off(self, data, *args, **kwargs):                     # killed halfway through the write
         real_write(self, data[: len(data) // 2], *args, **kwargs)
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(Path, "write_text", cut_off)
+    monkeypatch.setattr(Path, "write_bytes", cut_off)
     with pytest.raises(KeyboardInterrupt):
         if kind == "title":
             session.set_title(c.dir, "After")
         else:
             c.save_messages([{"text": "first"}, {"text": "second"}])
-    monkeypatch.setattr(Path, "write_text", real_write)
+    monkeypatch.setattr(Path, "write_bytes", real_write)
     assert session.info(c.dir).get("title") == "Before"
     assert c.messages() == [{"text": "first"}]
 
