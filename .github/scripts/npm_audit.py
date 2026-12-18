@@ -6,7 +6,9 @@ and expires so that it is looked at again. Standard library only.
 """
 import datetime
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -60,7 +62,13 @@ def problems(report, lock, today, level='moderate'):
 
 
 def main(cwd='.'):
-    run = subprocess.run(['npm', 'audit', '--json'], cwd=cwd, capture_output=True, text=True)
+    npm = shutil.which('npm') or 'npm'
+    command: list[str] | str = [npm, 'audit', '--json']
+    if sys.platform == 'win32' and npm.lower().endswith(('.cmd', '.bat')):
+        # CreateProcess cannot start npm.cmd directly; cmd /s /c runs the shim with its quoted path intact.
+        comspec = os.environ.get('ComSpec', 'cmd.exe')
+        command = f'"{comspec}" /d /s /c ""{npm}" audit --json"'
+    run = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
     try:
         report = json.loads(run.stdout)
     except ValueError:

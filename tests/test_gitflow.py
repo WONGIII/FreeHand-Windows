@@ -40,9 +40,10 @@ def many_branches(cwd: Path, count: int = 205) -> list[str]:
     repo(cwd)
     head = git(cwd, "rev-parse", "HEAD").strip()
     branches = [f"feature/{i:03d}" for i in range(count)]
+    # bytes: text-mode stdin on Windows would turn each \n into \r\n, which `update-ref --stdin` rejects
     subprocess.run(["git", "update-ref", "--stdin"], cwd=cwd,
-                   input="".join(f"create refs/heads/{branch} {head}\n" for branch in branches),
-                   text=True, capture_output=True, check=True)
+                   input="".join(f"create refs/heads/{branch} {head}\n" for branch in branches).encode(),
+                   capture_output=True, check=True)
     git(cwd, "switch", branches[0])
     return [*branches, "main"]
 
@@ -191,6 +192,7 @@ def test_an_unreadable_checkpoint_is_explained_not_dumped(client, monkeypatch):
     assert "bad object" in data["detail"]
 
 
+@pytest.mark.skipif(__import__("sys").platform == "win32", reason="Windows cannot create the ref path '--receive-pack=.'")
 def test_push_rejects_leading_dash_branch_name(client):
     from freehand.workbench import WorkbenchError
     cwd = client.hub.cwd

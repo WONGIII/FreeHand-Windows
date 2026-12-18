@@ -53,8 +53,8 @@ Freehand 得分最高、成本最低，平均耗时也最短。
 
 ## 安装
 
-支持平台：**macOS 和 Linux**。命令行和 Web 界面也可在 WSL2 的 Linux 环境中运行。
-**原生 Windows：coming soon（即将支持）。** 桌面构建面向 macOS（Apple Silicon 和 Intel）及 Linux（x64），
+支持平台：**macOS、Linux 和 Windows**。命令行和 Web 界面也可在 WSL2 的 Linux 环境中运行。
+桌面构建面向 macOS（Apple Silicon 和 Intel）、Linux（x64）以及 Windows（x64，Windows 10 1809 及以上），
 构建说明见 [desktop/README.md](desktop/README.md)。
 
 在 macOS 或 Linux 上安装：
@@ -69,6 +69,10 @@ curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh 
 pip install freehand-ai
 # 或：uv tool install freehand-ai
 ```
+
+在 Windows 上，最省事的是从 [GitHub Releases](https://github.com/microsoft/FreeHand/releases) 下载桌面安装包：
+它内置 CLI、Git Bash 和 git，不需要另装 Python。只装命令行的话按上面的方式从 PyPI 安装；它的 bash 工具需要
+[Git for Windows](https://gitforwindows.org/)（桌面安装包已内置一份）。
 
 脚本会在缺少 [uv](https://docs.astral.sh/uv/) 时先安装它，再安装 Freehand 及其自带的 Python 3.12。已经装了 uv 的话，等价命令是
 `uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand`。通过 uv tool 安装的版本可用 `freehand update` 升级。
@@ -100,7 +104,9 @@ freehand web              # 在浏览器中打开同样的会话
 桌面应用是可选的：文件、改动、Git 和终端都在对话旁边，并且与终端版共用同一套会话和设置，在一边开始的会话可以在另一边继续。
 
 [GitHub Releases](https://github.com/microsoft/FreeHand/releases) 已提供未签名预览版安装包（macOS Apple Silicon
-`.dmg`/`.zip` 及 Linux `.AppImage`、`.deb` 与 `.rpm`）。由于正式的 Apple 签名公证安装包暂未发布，macOS 用户下载后请先将
+`.dmg`/`.zip`、Linux `.AppImage`、`.deb` 与 `.rpm`，以及 Windows x64 的 `-win-x64-setup.exe` 与 `-win-x64.zip`）。
+Windows 安装包无需另装 Python 或 Git，按当前用户安装；预览版尚未签名，SmartScreen 可能会要求确认。由于正式的 Apple
+签名公证安装包暂未发布，macOS 用户下载后请先将
 **Freehand.app** 拖入 **Applications**，首次打开前在终端执行一次以下命令解除隔离属性：
 
 ```bash

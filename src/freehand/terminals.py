@@ -17,10 +17,10 @@ from typing import Any
 from freehand.runtime import pylaunch
 
 
-class Terminal:
+class _PosixTerminal:
     def __init__(self, cwd: Path, owner: str) -> None:
         if os.name != "posix":
-            raise ValueError("Integrated terminals currently require macOS or Linux.")
+            raise ValueError("POSIX terminals need a POSIX system.")
         import fcntl
         import termios
         self.id, self.owner, self.cwd, self.name = uuid.uuid4().hex, owner, str(cwd), ""
@@ -108,3 +108,9 @@ class Terminal:
             self.process.wait(timeout=2)
         except ProcessLookupError:
             pass
+
+
+if os.name == "nt":                     # ConPTY backend with the same interface (Windows 10 1809+)
+    from freehand.terminals_win import Terminal
+else:
+    Terminal = _PosixTerminal

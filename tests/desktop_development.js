@@ -77,7 +77,7 @@ async function check() {
 
   const main = fs.readFileSync(path.join(__dirname, "..", "desktop", "main.js"), "utf8");
   const accessible = new Set(["/repo/.venv/bin/freehand", "/resources/freehand/freehand", "/installed/freehand"]);
-  const context = vm.createContext({ __dirname: "/repo/desktop", path, os, app: { isPackaged: false },
+  const context = vm.createContext({ __dirname: "/repo/desktop", path: path.posix, os, app: { isPackaged: false },
     process: { env: { PATH: "/installed" }, platform: "darwin", resourcesPath: "/resources" },
     fs: { constants: { X_OK: 1 }, accessSync(file) { if (!accessible.has(file)) throw new Error("missing"); } },
     readState: () => ({}),
@@ -94,6 +94,20 @@ async function check() {
   accessible.delete("/repo/.venv/bin/freehand");
   accessible.delete("/resources/freehand/freehand");
   assert.equal(cli(), "/installed/freehand");
+
+  // Windows: the bundled CLI is freehand.exe and PATH may hold a .cmd shim
+  const winAccessible = new Set(["C:\\bin\\freehand.cmd"]);
+  const win = vm.createContext({ __dirname: "C:\\repo\\desktop", path: path.win32, os, app: { isPackaged: false },
+    process: { env: { PATH: "C:\\bin" }, platform: "win32", resourcesPath: "C:\\res" },
+    fs: { constants: { X_OK: 1 }, accessSync(file) { if (!winAccessible.has(file)) throw new Error("missing"); } },
+    readState: () => ({}),
+  });
+  vm.runInContext(main.slice(main.indexOf("function findFreehand()"), main.indexOf("const statePath =")), win);
+  const winCli = () => vm.runInContext("findFreehand()", win);
+  assert.equal(winCli(), "C:\\bin\\freehand.cmd");
+  winAccessible.add("C:\\res\\freehand\\freehand.exe");
+  win.app.isPackaged = true;
+  assert.equal(winCli(), "C:\\res\\freehand\\freehand.exe");
 
   let setShortcuts, remembered;
   const shortcuts = vm.createContext({ trusted: () => true, buildMenu() {},

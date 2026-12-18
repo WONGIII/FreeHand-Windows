@@ -613,3 +613,23 @@ def test_an_edit_counts_as_viewing_images_only_when_it_adds_images_and_nothing_e
     assert mod.viewed_images(before, [before[0], *labelled[1:2], *before[2:]]) is None
     assert mod.viewed_images(before, [{"role": "user", "content": "rewritten"}, *before[1:], appended[-1]]) is None
     assert mod.viewed_images(before, [*before[1:], appended[-1]]) is None   # an item dropped as well
+
+
+def test_windows_child_consoles_are_hidden_unless_a_caller_asks_otherwise(monkeypatch):
+    import subprocess
+    import sys
+    from freehand.runtime import shell
+    if sys.platform != "win32":
+        pytest.skip("Windows console windows")
+    seen = []
+    monkeypatch.setattr(subprocess.Popen, "__init__",
+                        lambda self, args, *pargs, **kwargs: seen.append(kwargs))
+    monkeypatch.setattr(shell, "_hidden_windows", False)
+    shell.hide_child_windows()
+    subprocess.Popen(["git", "status"])                                  # plain call: gets CREATE_NO_WINDOW
+    subprocess.Popen(["git", "status"], creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)   # keeps its own flags
+    subprocess.Popen(["git", "status"], creationflags=subprocess.DETACHED_PROCESS)           # detached stays detached
+    assert seen[0]["creationflags"] & subprocess.CREATE_NO_WINDOW
+    assert seen[1]["creationflags"] & subprocess.CREATE_NO_WINDOW
+    assert seen[1]["creationflags"] & subprocess.CREATE_NEW_PROCESS_GROUP
+    assert not seen[2]["creationflags"] & subprocess.CREATE_NO_WINDOW

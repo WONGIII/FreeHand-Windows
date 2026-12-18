@@ -53,8 +53,8 @@ them well: with weaker models, traditional harnesses still do better ([Results](
 
 ## Install
 
-Supported platforms: **macOS and Linux**. The CLI and web interface also run in Linux under WSL2.
-**Native Windows: coming soon.** Desktop builds target macOS (Apple Silicon and Intel) and Linux (x64);
+Supported platforms: **macOS, Linux and Windows**. The CLI and web interface also run in Linux under WSL2.
+Desktop builds target macOS (Apple Silicon and Intel), Linux (x64) and Windows (x64, Windows 10 1809 or later);
 see [desktop/README.md](desktop/README.md) for build details.
 
 On macOS or Linux:
@@ -69,6 +69,10 @@ Or install from [PyPI](https://pypi.org/project/freehand-ai/) (Python 3.10+):
 pip install freehand-ai
 # or: uv tool install freehand-ai
 ```
+
+On Windows, the desktop installer from [GitHub Releases](https://github.com/microsoft/FreeHand/releases) bundles the
+CLI, Git Bash and git and needs no Python installation. For the CLI alone, install it from PyPI as above; its bash
+tool needs [Git for Windows](https://gitforwindows.org/) (the desktop installer includes a copy).
 
 The script installs [uv](https://docs.astral.sh/uv/) if it is missing, then Freehand with its own Python 3.12. If you
 already have uv, the same thing is `uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand`.
@@ -101,10 +105,12 @@ Every command, key, slash command and setting is in [docs/usage.md](docs/usage.m
 The desktop app is optional. It puts files, changes, Git and a terminal next to the conversation, and shares its
 sessions and settings with the terminal, so a session started in one continues in the other.
 
-Unsigned preview installers (macOS Apple Silicon `.dmg`/`.zip` and Linux `.AppImage`, `.deb` and `.rpm`) are
-available on [GitHub Releases](https://github.com/microsoft/FreeHand/releases). Because signed and notarized macOS
-builds are not published yet, drag **Freehand.app** into **Applications** and clear the quarantine attribute once
-before opening:
+Unsigned preview installers (macOS Apple Silicon `.dmg`/`.zip`, Linux `.AppImage`, `.deb` and `.rpm`, and Windows
+x64 `-win-x64-setup.exe` and `-win-x64.zip`) are available on
+[GitHub Releases](https://github.com/microsoft/FreeHand/releases). On Windows the installer needs no separate
+Python or Git and runs for the current user; SmartScreen may ask for confirmation while preview builds are unsigned.
+Because signed and notarized macOS builds are not published yet, drag **Freehand.app** into **Applications** and
+clear the quarantine attribute once before opening:
 
 ```bash
 xattr -cr /Applications/Freehand.app

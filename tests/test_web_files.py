@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from html import escape
 import subprocess
+import sys
 import threading
 from types import SimpleNamespace
 from urllib.parse import quote
@@ -264,6 +265,8 @@ def test_programs_cannot_be_opened_and_html_downloads_cannot_execute(client, lau
         path = client.hub.cwd / name
         path.write_text("<script>alert(1)</script>")
         if name == "exec.pdf":
+            if sys.platform == "win32":
+                continue                    # no executable bit on Windows; the others still prove the allowlist
             path.chmod(0o755)
         info = client.request(at + "/file-info?path=" + name)[1]
         assert not info["can_open"] and not info["can_preview"]

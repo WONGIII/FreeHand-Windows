@@ -33,6 +33,7 @@ function harness(first) {
       super();
       h.window = this;
       this.webContents = new EventEmitter();
+      this.webContents.send = () => {};
       this.webContents.setWindowOpenHandler = () => {};
       this.webContents.getURL = () => this.url;
       this.webContents.executeJavaScript = async (script) => vm.runInContext(script, renderer);
@@ -46,6 +47,11 @@ function harness(first) {
       this.webContents.emit("did-finish-load");
     }
     show() {}
+    isMaximized() { return this.maximized === true; }
+    maximize() { this.maximized = true; this.emit("maximize"); }
+    unmaximize() { this.maximized = false; this.emit("unmaximize"); }
+    minimize() {}
+    close() { this.emit("close"); }
     isDestroyed() { return false; }
   }
   const context = vm.createContext({
@@ -75,7 +81,7 @@ function harness(first) {
         return JSON.stringify({ session: "#session/s1" });
       } };
       if (name === "node:os") return { homedir: () => "/home" };
-      if (name === "node:path") return path;
+      if (name === "node:path") return path.posix;      // the simulated platform is darwin, also on a Windows host
       if (name === "./package.json") return { freehandDevelopment: true };
       if (name === "./notice") return { createNotices: () => ({ close() {} }) };
       if (name === "./recovery") return {

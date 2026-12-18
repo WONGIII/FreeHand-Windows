@@ -63,13 +63,15 @@ npm run test:updates
 
 ## Platform targets
 
-- CLI and web: macOS and Linux, including Linux under WSL2. Native Windows: **coming soon**.
-- Desktop: macOS Apple Silicon/Intel and Linux x64; the release matrix uses native macOS runners and Ubuntu 24.04.
-  Linux outputs are AppImage, deb and x86_64 RPM (for Fedora). The Ubuntu runner installs `rpm` and `xz-utils`
-  for RPM packaging. All three formats are kept as workflow artifacts and, when `publish` is enabled, uploaded
-  to the draft GitHub release. This does not create a dnf repository. Other Linux distributions are not tested
-  by this matrix; Linux ARM64 desktop packages and WSL2 desktop GUI builds are not covered.
-  Native Windows desktop: **coming soon**.
+- CLI and web: macOS, Linux (including Linux under WSL2) and Windows (needs Git for Windows' bash; the desktop
+  installer bundles a copy).
+- Desktop: macOS Apple Silicon/Intel, Linux x64 and Windows x64 (Windows 10 1809 or later); the release matrix uses
+  native macOS runners, Ubuntu 24.04 and Windows runners. Linux outputs are AppImage, deb and x86_64 RPM (for
+  Fedora); the Ubuntu runner installs `rpm` and `xz-utils` for RPM packaging. Windows outputs are an NSIS installer
+  and a portable zip, with a pruned Git for Windows (bash and git) bundled beside the CLI. All formats are kept as
+  workflow artifacts and, when `publish` is enabled, uploaded to the draft GitHub release. This does not create a
+  dnf repository. Other Linux distributions are not tested by this matrix; Linux ARM64, Windows ARM64 desktop
+  packages and WSL2 desktop GUI builds are not covered.
 
 A configured workflow is not evidence that a signed installer has shipped. See
 [desktop/README.md](../desktop/README.md) for signing, notarization and update-feed requirements.
@@ -85,12 +87,16 @@ A configured workflow is not evidence that a signed installer has shipped. See
    checks, verifies the tag against the package version, builds and publishes.
 5. For desktop, select the intended release ref in **Desktop release (explicit)** and choose `channel=preview`
    (the default, includes GitHub prereleases) or `stable`. Leave `publish` false for an artifact-only build.
-   macOS normally requires signing and notarization credentials. The explicit `allow_unsigned=true` exception is
-   permitted only for previews; those Mac apps offer manual downloads, not automatic installation. Stable builds
-   require a stable version and signed/notarized Mac artifacts. All builds require matching CLI/desktop versions.
+   macOS requires signing and notarization credentials unless `allow_unsigned=true`; Windows requires Authenticode
+   credentials (`WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`) unless `allow_unsigned=true`. The explicit
+   `allow_unsigned=true` exception is permitted only for previews; unsigned Mac apps offer manual downloads, while
+   preview Windows NSIS installers still update in place and unsigned zip/unpacked copies download the official
+   installer. Stable builds require a stable version and signed/notarized Mac and Authenticode-signed Windows
+   artifacts. All builds require matching CLI/desktop versions.
 6. With `publish=true`, each native builder still uses `--publish never`. Only after CI and all platforms succeed does
    one publishing job validate and merge the manifests, then create a draft for the selected commit. It combines
-   Apple Silicon and Intel ZIP/DMG entries in `latest-mac.yml`, preserves all three Linux package types, and includes
+   Apple Silicon and Intel ZIP/DMG entries in `latest-mac.yml`, preserves all three Linux package types, combines the
+   Windows NSIS installer and blockmap in `latest.yml` (the portable zip is published beside it), and includes
    `SHA256SUMS-desktop.txt`. The draft's prerelease flag matches the chosen channel. No public release is overwritten.
    An existing draft is also refused: after investigating a partial upload, remove only that draft explicitly before
    retrying. An existing tag must resolve to the selected commit; never move a published tag to retry a build.

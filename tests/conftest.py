@@ -5,6 +5,12 @@ import warnings
 
 import pytest
 
+# Suites that drive a POSIX pseudo-terminal (pty/fcntl/termios); Windows has no equivalent raw-terminal API in Py.
+collect_ignore: list[str] = []
+if os.name == "nt":
+    collect_ignore += ["test_fullscreen.py", "test_stop_under_lock.py", "test_terminal_startup_cleanup.py",
+                       "test_terminal_theme.py"]
+
 
 def shard(value):
     try:
@@ -76,6 +82,24 @@ def pytest_runtest_makereport(item, call):
                 page.capture_failure(directory, f"{item.nodeid}-{index}")
             except Exception as error:
                 warnings.warn(f"Could not capture UI failure artifacts: {type(error).__name__}")
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _python3_for_git_bash(tmp_path_factory):
+    """On Windows, `python3` in Git Bash resolves to the Store alias; tests that feed bash `python3` get a real one."""
+    if os.name != "nt":
+        yield
+        return
+    import sys
+    shim = tmp_path_factory.mktemp("python3-shim")
+    (shim / "python3").write_text(f'#!/bin/sh\nexec "{os.path.abspath(sys.executable).replace(os.sep, "/")}" "$@"\n',
+                                  encoding="utf-8", newline="\n")
+    previous = os.environ.get("PATH", "")
+    os.environ["PATH"] = str(shim) + os.pathsep + previous
+    try:
+        yield
+    finally:
+        os.environ["PATH"] = previous
 
 
 @pytest.fixture(autouse=True)

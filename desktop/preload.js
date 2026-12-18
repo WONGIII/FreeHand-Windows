@@ -16,6 +16,9 @@ contextBridge.exposeInMainWorld("freehandDesktop", {
   rememberFolder: (folder) => ipcRenderer.send("folder", folder === null ? null : String(folder)),
   attention: () => ipcRenderer.send("attention"),
   focus: () => ipcRenderer.send("focus"),
+  // the page's own title bar on Windows (the window has no native caption): minimize, maximize / restore, close
+  windowControl: (action) => ipcRenderer.send("window-control", String(action)),
+  onWindowState: (listener) => ipcRenderer.on("window-state", (event, maximized) => listener(Boolean(maximized))),
   notify: (title, body, id, look) => ipcRenderer.send("notify", String(title || ""), String(body || ""),
     String(id || ""), { ok: Boolean(look?.ok), dark: Boolean(look?.dark), lang: String(look?.lang || "") }),
   // a file dropped on the page or picked: its path on disk ("" for one that has none, such as pasted data)

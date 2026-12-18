@@ -51,6 +51,8 @@ def local_data(raw: str, workdir: Path, home: Path | None = None, limit: int = M
         if url.netloc.lower() not in ("", "localhost") or not url.path.startswith("/"):
             raise ValueError("not a local file URL.")
         raw = urllib.parse.unquote(url.path, errors="strict")
+        if os.name == "nt" and re.match(r"^/[a-zA-Z]:[/\\]", raw):
+            raw = raw[1:]                  # file:///C:/... URL paths keep the slash before the drive letter
     if "\x00" in raw:
         raise ValueError("local image path contains a NUL byte.")
     path = (workdir / Path(raw).expanduser()).resolve()
@@ -146,7 +148,8 @@ def _replace(items: list[dict[str, Any]], provider: str, convert: Callable[[str]
 
 def capture(agent: Any) -> list[dict[str, Any]]:
     def freeze(url: str) -> str | None:
-        if url[:5].lower() != "file:" and re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", url):
+        drive_path = len(url) >= 3 and url[1] == ":" and url[2] in "/\\"      # C:\... is a path, not a URL scheme
+        if url[:5].lower() != "file:" and not drive_path and re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", url):
             return None
         workdir = Path(agent.cfg.get("workdir") or "/app")
         cap = agent.cfg.get("image_max_bytes")

@@ -20,15 +20,10 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
 from freehand import attachments, export, hooks, inputs, session, ui
-from freehand.runtime import imagefiles
+from freehand.runtime import filelock, imagefiles
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
-
-try:
-    import fcntl
-except ImportError:  # Windows: no session lock to look at, and so no turn of another process to follow
-    fcntl = None  # type: ignore[assignment]
 
 OUTPUT_MAX = 20000            # characters of a command's output sent to an interface; the whole is in the session
 TAIL_EVERY_S = 0.2            # how often a running command's output file is read for the interface
@@ -480,21 +475,16 @@ class Controller:
         """Whether another Freehand process runs a turn of this session now: it holds the session's lock. Looked at
         with a shared lock let go at once, and only when there is reason to (see watch), since the other process
         could not take the lock in the moment this one holds it."""
-        if fcntl is None or self.busy:
+        if self.busy:
             return False
         try:
-            fd = os.open(self.agent.state_dir / "session.lock", os.O_RDONLY)
+            with open(self.agent.state_dir / "session.lock", "r+b") as f:
+                if filelock.try_lock(f, shared=True):
+                    filelock.unlock(f)
+                    return False
+                return True
         except OSError:
             return False
-        try:
-            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except OSError:
-            return True
-        else:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            return False
-        finally:
-            os.close(fd)
 
     def mine(self) -> None:
         """What this process wrote to the journal is not another's work."""
@@ -941,7 +931,8 @@ class Controller:
         finally:
             with self.lock:
                 self.shell_proc = self.shell_cancel = None
-        if box and box[0].returncode is not None and box[0].returncode < 0:
+        # POSIX killed commands have a negative return code; Windows has no such convention, so the cancel flag says it.
+        if cancel.is_set() or (box and box[0].returncode is not None and box[0].returncode < 0):
             output += "\n[stopped]"
         if share:
             shared = f"I ran this command myself:\n$ {command}\n{output.rstrip()}\n[exit {rc}]"
@@ -1186,7 +1177,9 @@ class Controller:
         workdir = Path(self.agent.cfg.get("workdir") or self.cwd).expanduser().resolve()
         path = Path(raw.removeprefix("file://")).expanduser()
         path = (path if path.is_absolute() else workdir / path).resolve()
-        roots = {workdir.resolve(), self.dir.resolve(), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
+        roots = {workdir.resolve(), self.dir.resolve(), Path(tempfile.gettempdir()).resolve()}
+        if os.name != "nt":
+            roots.add(Path("/tmp").resolve())
         if (not path.is_file() or (not any(path == r or r in path.parents for r in roots)
                                   and not workbench.in_related_worktree(workdir, path))):
             raise ApiError(404, "No such image here.")

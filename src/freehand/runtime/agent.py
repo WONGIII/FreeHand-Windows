@@ -31,7 +31,6 @@ import os
 import random
 import re
 import shutil
-import signal
 import socket
 import ssl
 import subprocess
@@ -45,11 +44,6 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-try:
-    import fcntl
-except ImportError:
-    fcntl = None  # type: ignore[assignment]
-
 try:                                   # imported as freehand.runtime.agent
     from . import auth as _auth
     from . import providers as _providers
@@ -58,6 +52,8 @@ try:                                   # imported as freehand.runtime.agent
     from . import shellenv as _shellenv
     from . import calltrace as _trace
     from . import imagefiles as _images
+    from . import filelock
+    from . import shell as _shell
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import auth as _auth  # noqa: E402
@@ -67,6 +63,8 @@ except ImportError:                    # run as a script (container mode): its o
     import shellenv as _shellenv  # noqa: E402
     import calltrace as _trace  # noqa: E402
     import imagefiles as _images  # noqa: E402
+    import filelock  # noqa: E402
+    import shell as _shell  # noqa: E402
 # Re-exported: the stream helpers live with the providers.
 StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamInterrupted
 iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
@@ -816,10 +814,7 @@ class Agent:
             self._cancel.set()
             proc, resp, abort = self._proc, self._resp, self._abort
         if proc is not None:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+            _shell.kill_tree(proc)
         if abort is not None:
             try:
                 abort()
@@ -827,7 +822,7 @@ class Agent:
                 pass
         elif resp is not None:
             try:
-                resp.fp.raw._sock.shutdown(socket.SHUT_RDWR)   # unblocks a read that is waiting on the network
+                _providers._abort_socket(resp.fp.raw._sock)   # unblocks a read that is waiting on the network
             except Exception:  # noqa: BLE001
                 try:
                     resp.close()
@@ -935,8 +930,9 @@ class Agent:
             raw = b"You are a coding agent.\n"
             p.write_bytes(raw)
         # The prompt names the transcript by its real path, wherever this session lives, and an image in the words of
-        # the API whose format transcript.json is in.
-        self.prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
+        # the API whose format transcript.json is in. CRLF is normalized so a session copied through Windows keeps the
+        # same text as the one it came from.
+        self.prompt = (raw.decode("utf-8").replace("\r\n", "\n").replace("{transcript_path}", str(self.h / "transcript.json"))
                        .replace("{image_part}", self.provider.image_part))
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
@@ -1543,7 +1539,7 @@ class Agent:
             return f"bash: timeout_s must be a number of seconds, got {json.dumps(raw_timeout)[:200]}; the command was not run"
         if timeout < 1 or timeout > 86400:
             return f"bash: timeout_s must be between 1 and 86400 seconds, got {timeout}; the command was not run"
-        cwd = self.cfg.get("workdir") or "/app"
+        cwd = self.cfg.get("workdir") or ("/app" if os.name != "nt" else os.getcwd())
         Path(cwd).mkdir(parents=True, exist_ok=True)
         outfile = self.out_path(k)
         env = _shellenv.filter_env(dict(os.environ), self.cfg.get("shell_environment_policy"))
@@ -1553,37 +1549,31 @@ class Agent:
             if blocked:
                 return f"bash: blocked by hook: {blocked}"
         t1 = now()
-        shell = shutil.which("bash") or shutil.which("sh") or "bash"
+        shell = _shell.find_bash()
+        if not shell:
+            return ("bash: no POSIX bash was found on this machine. Install Git for Windows "
+                    "(https://gitforwindows.org/) and restart Freehand; the command was not run")
         with open(outfile, "wb") as f:
             f.write(f"$ {cmd}\n".encode())
             f.flush()
-            argv = [shell, "-lc", cmd]
-            p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, start_new_session=True, env=env)
+            argv, extra_env = _shell.command_argv(shell, cmd)
+            p = _shell.spawn(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             env={**env, **extra_env})
             with self._cancel_lock:
                 self._proc = p
                 cancelled = self._cancel.is_set()
             if cancelled:
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
+                _shell.kill_tree(p)
             killed = False
             try:
                 rc = self._wait_command(p, timeout)
             except KeyboardInterrupt:          # the person interrupted: the command's own session never sees Ctrl-C
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                _shell.kill_tree(p)
                 p.wait()
                 raise
             except subprocess.TimeoutExpired:
                 killed = True
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                _shell.kill_tree(p)
                 rc = p.wait()
             finally:
                 with self._cancel_lock:
@@ -1603,7 +1593,8 @@ class Agent:
                 raw = f.read(2_000_000) + f"\n…[{size - 4_000_000} bytes omitted here; full output: {outfile}]…\n".encode()
                 f.seek(size - 2_000_000)
                 raw += f.read()
-        text = raw.decode("utf-8", errors="replace")
+        # native Windows tools print CRLF to a pipe; the model sees the same line endings it would on POSIX
+        text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
         prefix = f"$ {cmd}\n"
         text = text[len(prefix):] if text.startswith(prefix) else text
         self.meta["bash_calls"] += 1
@@ -1685,19 +1676,14 @@ class Agent:
     @contextlib.contextmanager
     def _session_lock(self) -> Iterator[None]:
         """Advisory lock per session directory so two processes (e.g. CLI and Web) cannot corrupt one session."""
-        if fcntl is None:
-            yield
-            return
         self.state_dir.mkdir(parents=True, exist_ok=True)
         with open(self.state_dir / "session.lock", "a+") as f:
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise SessionBusy(f"session {self.h.name} is already running in another Freehand process") from None
+            if not filelock.try_lock(f):
+                raise SessionBusy(f"session {self.h.name} is already running in another Freehand process")
             try:
                 yield
             finally:
-                fcntl.flock(f, fcntl.LOCK_UN)
+                filelock.unlock(f)
 
     # ---- loop ----------------------------------------------------------------------------------------------------------- #
     def status_line(self) -> str:

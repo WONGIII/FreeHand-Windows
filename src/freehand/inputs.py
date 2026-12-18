@@ -15,6 +15,7 @@ from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.history import FileHistory
 
 from freehand import attachments
+from freehand.runtime import shell
 from freehand.runtime.agent import truncate_middle
 from freehand.session import GIT
 
@@ -36,12 +37,19 @@ def existing(raw: str, cwd: Path) -> Path | None:
     before AM/PM also finds the file macOS wrote with a narrow no-break space there, and the other way round."""
     path = Path(raw).expanduser()
     path = path if path.is_absolute() else cwd / path
-    if path.is_file():
-        return path
+    try:                                   # an unreachable UNC share on Windows raises here instead of answering False
+        if path.is_file():
+            return path
+    except OSError:
+        pass
     for a, b in ((" ", "\u202f"), ("\u202f", " ")):
         other = Path(re.sub(a + r"(?=[AP]M\.\w+$)", b, str(path)))
-        if other != path and other.is_file():
-            return other
+        if other != path:
+            try:
+                if other.is_file():
+                    return other
+            except OSError:
+                pass
     return None
 
 
@@ -99,7 +107,7 @@ class FileIndex:
         found: list[str] = []
         for dirpath, dirnames, filenames in os.walk(self.root):
             dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
-            rel = os.path.relpath(dirpath, self.root)
+            rel = os.path.relpath(dirpath, self.root).replace(os.sep, "/")     # API/completion paths use forward slashes
             found += [p for p in (f if rel == "." else f"{rel}/{f}" for f in filenames) if not GENERATED.search(p)]
             if len(found) >= MAX_FILES:
                 break
@@ -148,6 +156,8 @@ class ProjectHistory(FileHistory):
             with open(self.filename, "rb") as f:
                 for raw in f:
                     line = raw.decode("utf-8", errors="replace")
+                    if line.endswith("\r\n"):        # a history file edited on Windows may carry CRLF
+                        line = line[:-2] + "\n"
                     if line.startswith("+"):
                         lines.append(line[1:])
                         continue
@@ -226,6 +236,22 @@ def clipboard_image() -> bytes | None:
                         data = Path(path).read_bytes()
                         return data or None
             return None
+        if sys.platform == "win32":
+            powershell = shutil.which("powershell") or shutil.which("pwsh")
+            if not powershell:
+                return None
+            script = ("Add-Type -AssemblyName System.Windows.Forms, System.Drawing; "
+                      "$img = [System.Windows.Forms.Clipboard]::GetImage(); "
+                      "if ($img -eq $null) { exit 3 }; "
+                      "$ms = New-Object System.IO.MemoryStream; "
+                      "$img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); "
+                      "[Convert]::ToBase64String($ms.ToArray())")
+            import base64
+            out = subprocess.run([powershell, "-NoProfile", "-STA", "-Command", script], capture_output=True,
+                                 text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if out.returncode == 0 and out.stdout.strip():
+                return base64.b64decode(out.stdout.strip()) or None
+            return None
         if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-paste"):
             types = subprocess.run(["wl-paste", "--list-types"], capture_output=True, text=True, timeout=5).stdout
             if "image/png" in types.split():
@@ -257,8 +283,11 @@ def run_shell(command: str, cwd: Path, max_chars: int = 40000,
     """Run the person's own `!command` in their shell environment. Returns (exit code, output, middle-truncated).
     *started* is given the process, so that it can be stopped (the page's Esc); it runs in a group of its own, so
     stopping it stops what it started too. *output* gets the output as it comes, for the screen to show it live."""
-    proc = subprocess.Popen(["bash", "-lc", command], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            stdin=subprocess.DEVNULL, start_new_session=True)
+    bash = shell.find_bash() or "bash"
+    argv, extra_env = shell.command_argv(bash, command)
+    env = {**os.environ, **extra_env} if extra_env else None
+    proc = shell.spawn(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       stdin=subprocess.DEVNULL, env=env)
     if started:
         started(proc)
     chunks = output if output is not None else []
@@ -284,13 +313,16 @@ def shown_so_far(chunks: list[bytes], limit: int = 200_000) -> str:
 
 
 def stop_shell(proc: Any) -> None:
-    import signal
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-        proc.wait(2)
-    except (OSError, subprocess.TimeoutExpired):
+    if os.name == "nt":
+        shell.kill_tree(proc)
+    else:
+        import signal
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(2)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
     proc.wait()

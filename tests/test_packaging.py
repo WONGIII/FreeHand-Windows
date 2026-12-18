@@ -139,6 +139,8 @@ def test_install_sh_says_how_to_reach_freehand_when_its_directory_is_not_on_path
     # uv's installer puts its directory on PATH for new shells only; "next: freehand login" in this one would fail.
     import os
     import subprocess
+    if sys.platform == "win32":
+        pytest.skip("install.sh is a POSIX shell script")
     fake = tmp_path / "fake-bin"
     tools = tmp_path / "tools-bin"
     fake.mkdir()
@@ -159,6 +161,8 @@ def test_install_sh_builds_from_the_github_source_unless_told_otherwise(tmp_path
     # Freehand is not on PyPI yet, so the one-line install must not ask uv for a package it cannot find there.
     import os
     import subprocess
+    if sys.platform == "win32":
+        pytest.skip("install.sh is a POSIX shell script")
     fake = tmp_path / "fake-bin"
     fake.mkdir()
     log = tmp_path / "uv-args"

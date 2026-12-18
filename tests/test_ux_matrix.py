@@ -57,18 +57,19 @@ def test_cli_rapid_interrupt_during_running_command_stays_clean(tmp_path, isolat
     assert "Recovered cleanly." in drv.out and "Traceback" not in drv.out
 
 
-def test_windows_shows_friendly_wsl2_guidance_instead_of_crashing(monkeypatch, capsys):
+def test_windows_runs_natively_instead_of_the_old_wsl2_stop(monkeypatch, capsys):
     import sys
     from freehand import cli
 
     monkeypatch.setattr(sys, "platform", "win32")
-    rc = cli.main([])
-    err = capsys.readouterr().err
-    assert rc == 2 and "WSL2" in err and "wsl --install" in err
-    # --version still works cleanly on win32
+    # --version works cleanly on win32
     with pytest.raises(SystemExit) as exc:
         cli.main(["--version"])
     assert exc.value.code == 0
+    assert "freehand " in capsys.readouterr().out
+    # the old refusal that sent Windows users to WSL2 is gone: native Windows is supported
+    source = (__import__("pathlib").Path(cli.__file__)).read_text(encoding="utf-8")
+    assert "does not run natively on Windows yet" not in source and "wsl --install" not in source
 
 
 def test_trace_finds_headless_session_in_cwd_and_check_keeps_toplevel_flags(tmp_path, isolated_home, monkeypatch,

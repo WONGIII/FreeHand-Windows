@@ -6,6 +6,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 
@@ -103,6 +104,7 @@ def test_an_interrupt_closes_open_tool_calls_and_tells_the_model(tmp_path):
     assert any("interrupted your previous turn" in t for t in developer_texts(sent))
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups, ps(1), and SIGINT to self on Windows")
 def test_ctrl_c_during_a_command_kills_its_process_group(tmp_path):
     srv = FakeResponses([[call("bash", 1, command="echo $$ > pid; sleep 30")]])
     try:

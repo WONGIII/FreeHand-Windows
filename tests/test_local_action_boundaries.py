@@ -86,8 +86,9 @@ def hostile(cwd: Path, tmp_path: Path) -> Path:
     tree, parent = git(cwd, "rev-parse", "HEAD^{tree}").strip(), git(cwd, "rev-parse", "HEAD").strip()
     body = (f"tree {tree}\nparent {parent}\nauthor T <t@t> 1700000000 +0000\ncommitter T <t@t> 1700000000 +0000\n"
             "gpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\nsigned\n")
-    commit = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=cwd, input=body,
-                            capture_output=True, text=True, check=True).stdout.strip()
+    # bytes, not text: text-mode stdin on Windows would turn \n into \r\n and corrupt the commit object
+    commit = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=cwd, input=body.encode(),
+                            capture_output=True, check=True).stdout.decode().strip()
     git(cwd, "update-ref", "refs/heads/main", commit)
     (cwd / "a.txt").write_text("two\n")
     os.utime(cwd / "a.txt", (1, 1))                       # stat-dirty: a plain `git status` would refresh and filter
@@ -113,6 +114,7 @@ def test_status_panel_and_header_run_no_program_the_repository_names(tmp_path):
     assert git(cwd, "config", "filter.evil.clean").strip().endswith("tool.sh")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Git for Windows does not run the fake POSIX shell filters here")
 def test_plain_git_would_have_run_them(tmp_path):
     cwd = tmp_path / "project"
     marker = hostile(cwd, tmp_path)

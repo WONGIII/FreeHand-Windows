@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from freehand import safepath
+from freehand.runtime import filelock
 
 TIMEOUT_S = 30
 # Left out of snapshots: a file larger than this (data, media, archives: rarely what a turn edits, and copying them
@@ -129,13 +130,7 @@ class Snapshots:
                 return
             self.git_dir.mkdir(parents=True, exist_ok=True)
             with open(self.git_dir / "freehand.lock", "a+") as f:
-                flocked = False
-                try:
-                    import fcntl
-                    fcntl.flock(f, fcntl.LOCK_EX)
-                    flocked = True
-                except (ImportError, OSError):   # pragma: no cover  (no flock: the thread lock still holds)
-                    pass
+                flocked = filelock.lock(f)      # no file lock available: the thread lock still holds
                 self._held = 1
                 self._flocked = flocked
                 try:
@@ -145,6 +140,7 @@ class Snapshots:
                 finally:
                     self._held = 0
                     self._flocked = False
+                    filelock.unlock(f)
 
     def _git(self, *args: str, check: bool = True) -> str:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -209,7 +205,8 @@ class Snapshots:
         objects = (self.workdir / common).resolve() / "objects" if common else None
         if objects and objects.is_dir() and objects.resolve() != (self.git_dir / "objects").resolve():
             (self.git_dir / "objects" / "info").mkdir(parents=True, exist_ok=True)
-            (self.git_dir / "objects" / "info" / "alternates").write_text(str(objects) + "\n", encoding="utf-8")
+            # Forward slashes: Git reads backslashes in alternates as escapes, so a Windows path would not resolve.
+            (self.git_dir / "objects" / "info" / "alternates").write_text(objects.as_posix() + "\n", encoding="utf-8")
 
     def _has_commit(self, path: str) -> bool:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}

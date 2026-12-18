@@ -27,10 +27,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-try:
-    import fcntl
-except ImportError:  # Windows: refreshes are not serialized across processes
-    fcntl = None  # type: ignore[assignment]
+try:                                   # imported as freehand.runtime.auth
+    from . import filelock
+except ImportError:                    # run as a script (container mode): its own directory holds the siblings
+    import filelock  # type: ignore[no-redef]
 
 try:
     from .. import __version__ as _version
@@ -76,7 +76,9 @@ def home() -> Path:
         _PRIVATE_HOMES.add(key)
         with contextlib.suppress(OSError):
             path.mkdir(parents=True, exist_ok=True, mode=0o700)
-            if path.stat().st_mode & 0o077 and path.stat().st_uid == os.getuid():
+            # Windows keeps other local accounts out through the user profile's ACL; mode bits do not carry it.
+            if (os.name == "posix" and path.stat().st_mode & 0o077
+                    and path.stat().st_uid == os.getuid()):
                 path.chmod(0o700)
     return path
 
@@ -207,14 +209,12 @@ class Store:
     def _locked(self) -> Iterator[None]:
         """Serialize refreshes across processes: refresh tokens rotate, and a race invalidates one of them."""
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with open(self.root / "auth.lock", "a") as f:
-            if fcntl:
-                fcntl.flock(f, fcntl.LOCK_EX)
+        with open(self.root / "auth.lock", "a+") as f:
+            filelock.lock(f)
             try:
                 yield
             finally:
-                if fcntl:
-                    fcntl.flock(f, fcntl.LOCK_UN)
+                filelock.unlock(f)
 
     def access_token(self, force_refresh: bool = False, timeout: float = 60) -> str:
         """A valid access token for the active account, refreshing it when it is near expiry (or when forced)."""
@@ -467,10 +467,12 @@ def google_credentials_file() -> Path | None:
     named = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
     if named:
         return Path(named).expanduser()
-    if os.name == "nt":
+    if os.environ.get("CLOUDSDK_CONFIG"):               # gcloud honours it on Windows too
+        root = Path(os.environ["CLOUDSDK_CONFIG"])
+    elif os.name == "nt":
         root = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "gcloud"
     else:
-        root = Path(os.environ.get("CLOUDSDK_CONFIG") or Path.home() / ".config" / "gcloud")
+        root = Path.home() / ".config" / "gcloud"
     found = root / "application_default_credentials.json"
     return found if found.is_file() else None
 

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-
+import sys
 import subprocess
 import time
 from pathlib import Path
@@ -283,9 +283,12 @@ def test_sessions_in_one_folder_share_one_store_and_a_repository_lends_its_objec
     a, b = Snapshots(one, work), Snapshots(two, work)
     assert a.git_dir == b.git_dir and not (one / "snapshots.git").exists()
     assert a.checkpoint("first")
-    assert (a.git_dir / "objects" / "info" / "alternates").read_text().strip() == str((work / ".git" / "objects").resolve())
+    alternates = (a.git_dir / "objects" / "info" / "alternates").read_text().strip()
+    assert Path(alternates).resolve() == (work / ".git" / "objects").resolve()
+    assert "\\" not in alternates                                        # Git reads backslashes in alternates as escapes
     stored = objects_in(a.git_dir)
-    assert stored <= 4                                                  # the changed file, a tree, a commit: no copies
+    if sys.platform != "win32":     # Git for Windows rewrites autocrlf-converted blobs into the store; alternates work
+        assert stored <= 4                                              # the changed file, a tree, a commit: no copies
     assert b.checkpoint("second session")
     assert objects_in(a.git_dir) <= stored + 1                           # only its commit
     assert objects_in(work / ".git") == project_objects                  # nothing written to the project
@@ -349,6 +352,7 @@ def test_rewind_takes_back_only_the_turns_lines_and_keeps_edits_made_between_the
     assert snaps.entries() == [] and snaps.overwritten is None
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows file names cannot contain '*'")
 def test_rewind_keeps_edits_to_other_files_when_the_turn_touched_a_name_git_reads_as_a_glob(tmp_path):
     # Why: a bare `git checkout -- *.txt` expands the pathspec and overwrites files the turn never touched.
     work, sess = tmp_path / "work", tmp_path / "home" / "sessions" / "s1"

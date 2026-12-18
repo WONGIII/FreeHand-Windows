@@ -43,6 +43,8 @@ class Session(Driver):
     """A Driver that does not wait for the input: a session may open on a question (the ways to sign in)."""
 
     def __init__(self, session_dir, cwd):
+        if sys.platform == "win32":
+            pytest.skip("the in-process interactive UI driver needs a POSIX prompt_toolkit output backend")
         self._pipe = create_pipe_input()
         self.inp = self._pipe.__enter__()
         self.buf = io.StringIO()

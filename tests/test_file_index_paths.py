@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 
 import pytest
 
 from freehand.inputs import FileIndex
 from freehand.server import Hub
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32",
+                                reason="these file names (backslash, newline in a name) cannot exist on Windows")
 
 
 @pytest.mark.parametrize("name", ['quoted"name.py', "back\\slash.py", "tab\tname.py", "line\nname.py", "中文.py"])

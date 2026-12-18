@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import sys
 from pathlib import Path
 from urllib.parse import quote
 
@@ -49,7 +50,8 @@ def add_worktree(client, target, branch="release-demo"):
     git(client.hub.cwd, "worktree", "add", "-b", branch, str(target))
     notes = target / "docs" / "release notes 中文.md"
     notes.parent.mkdir()
-    notes.write_text("# Release notes\n\nPrepared in an isolated worktree.\n", encoding="utf-8")
+    # newline="\n": the tests compare the served text with read_text(), which normalizes Windows CRLF
+    notes.write_text("# Release notes\n\nPrepared in an isolated worktree.\n", encoding="utf-8", newline="\n")
     return notes
 
 
@@ -272,7 +274,9 @@ def test_worktree_markdown_preview_and_context_actions(project, tmp_path, chrome
 @pytest.mark.parametrize("mode", ["truncated", "prunable", "bare"])
 def test_incomplete_or_inactive_worktree_listings_do_not_grant_access(project, tmp_path, monkeypatch, mode):
     client, sid = project
-    notes = add_worktree(client, tmp_path / 'release "quoted" 中文')
+    # double quotes are not legal in Windows file names; a single quote still exercises quoting on every platform
+    quoted = "release 'quoted' 中文" if sys.platform == "win32" else 'release "quoted" 中文'
+    notes = add_worktree(client, tmp_path / quoted)
     assert client.request(endpoint(sid, "file-preview", notes))[0] == 200
     real_git = workbench.git
 

@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -137,8 +138,24 @@ def make_session(tmp_path: Path, url: str, **config) -> Path:
 
 
 def run_runner(h: Path, timeout=120) -> subprocess.CompletedProcess:
-    return subprocess.run(["bash", str(h / "src" / "run.sh")], env={**os.environ, "FREEHAND_SESSION": str(h)},
-                          capture_output=True, text=True, timeout=timeout)
+    env = {**os.environ, "FREEHAND_SESSION": str(h)}
+    command = ["bash", "src/run.sh"]
+    shim = None
+    if os.name == "nt":
+        # Git Bash is the POSIX bash (`bash` on PATH may be the WSL stub), and Windows Python is `python.exe`,
+        # which container-mode run.sh never calls by that name. A python3 shim on PATH fills the gap for the tests.
+        from freehand.runtime import shell
+        command[0] = shell.find_bash() or "bash"
+        shim = Path(tempfile.mkdtemp(prefix="freehand-python3-"))
+        script = shim / "python3"
+        script.write_text(f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "$@"\n', encoding="utf-8", newline="\n")
+        env["PATH"] = str(shim) + os.pathsep + env.get("PATH", "")
+    try:
+        # Relative script path with cwd: on Windows a C:\... argument would lose its backslashes in bash.
+        return subprocess.run(command, cwd=h, env=env, capture_output=True, text=True, timeout=timeout)
+    finally:
+        if shim is not None:
+            shutil.rmtree(shim, ignore_errors=True)
 
 
 def expected_prompt(h: Path, image_part: str = "an input_image part") -> str:

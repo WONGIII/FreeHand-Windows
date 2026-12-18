@@ -5,7 +5,7 @@ The release workflows reuse it **on the release commit**, not on an unrelated gr
 
 ```text
 change scope ──┐
-quick checks ──┴─► core + browser + runtime/install/dependencies ──► CI result
+quick checks ──┴─► core + browser + runtime/install/dependencies + Windows desktop ──► CI result
 ```
 
 ## What runs
@@ -16,6 +16,7 @@ quick checks ──┴─► core + browser + runtime/install/dependencies ─�
 | Core | Non-browser tests (backend + Node contracts): Linux/macOS × Python 3.10/3.14, 3 parallel shards per runner |
 | Browser | Chrome-required journeys and UI interactions: Linux/macOS × three shards, on Python 3.10 |
 | Runtime / install / dependencies | Python 3.9 imports, installer smoke test, desktop dependency audit/contracts |
+| Windows desktop | Windows portability, server, workbench, snapshot, packaging and desktop contract tests, plus the desktop Node tests, on `windows-latest` |
 | CI result | Always runs; verifies that every applicable job succeeded and writes a readable summary |
 
 Core and browser are disjoint test sets. The default `pytest -q` still runs their union. CI does not retry failed
@@ -31,7 +32,7 @@ final check, including docs-only PRs.
 
 Superseded PR runs and ordinary `main` runs are cancelled. Release callers have separate concurrency groups and are
 not cancelled by ordinary CI runs. Desktop packaging relies on the shared source checks instead of running the full
-suite again on all three packaging runners; native dependency and built-binary smoke checks remain in place.
+suite again on the packaging runners; native dependency and built-binary smoke checks remain in place.
 
 ## Required-check migration
 

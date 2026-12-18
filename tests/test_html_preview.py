@@ -91,6 +91,7 @@ def test_assets_are_relative_bounded_and_do_not_serve_other_files(client, docume
 
 def test_native_browser_and_editor_actions_are_explicit_and_type_checked(client, document, launches, monkeypatch):
     sid, folder, data = document
+    monkeypatch.setattr(server, 'sys', SimpleNamespace(platform='darwin'))   # deterministic wherever pytest runs
     at = f'/api/sessions/{sid}/file-action'
     path = 'site/' + data['name']
     body = {'path': path, 'action': 'browser'}

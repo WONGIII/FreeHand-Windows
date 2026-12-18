@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,14 @@ def run(script: str, *files: str) -> object:
     js = ("const fs=require('fs'), vm=require('vm'); const ctx={console}; vm.createContext(ctx); "
           + "".join(f"vm.runInContext(fs.readFileSync({str(WEB / f)!r}, 'utf8'), ctx); " for f in files)
           + f"process.stdout.write(JSON.stringify(vm.runInContext({json.dumps(script)}, ctx)));")
-    out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=20)
+    # a file instead of `node -e`: Windows caps a command line at 32767 characters and these scripts exceed it
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as handle:
+        handle.write(js)
+        name = handle.name
+    try:
+        out = subprocess.run([node, name], capture_output=True, text=True, timeout=20)
+    finally:
+        Path(name).unlink(missing_ok=True)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 

@@ -5,51 +5,77 @@
 // server outlives the app: quitting it, or closing its window, leaves running turns running, and opening it again
 // shows them. The server ends by itself once idle. Sessions, settings and credentials are the terminal's, in
 // ~/.freehand.
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, nativeImage, nativeTheme, screen } = require("electron");
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, shell, nativeImage, nativeTheme, screen } =
+  require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
 const ICON = path.join(__dirname, "build", "icon.png");
+const TRAY_ICON = path.join(__dirname, "build", "icon.ico");
 // macOS draws an icon as it is given, so the Dock's has the margin every Mac icon has; the full one would look large
 const DOCK_ICON = path.join(__dirname, "build", "icon-mac.png");
 const DEVELOPMENT = !app.isPackaged || Boolean(require("./package.json").freehandDevelopment);
 const SMOKE = process.env.FREEHAND_DESKTOP_SMOKE === "1";   // load the page, report, quit: for checking a build
 const recovery = require("./recovery");
 const { createNotices } = require("./notice");
-const INSTALL = "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh";
+const INSTALL = process.platform === "win32"
+  ? "Released builds include the CLI and Git Bash. For a source checkout, install Git for Windows, then run: uv sync"
+  : "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh";
 let win = null;
+let tray = null, quitting = false;
 let unseenTurns = 0;
 let serviceBin = null, restarting = null, serviceStale = false;
 let address = null;                                   // the page's address, token included
 let allowedOrigin = null;                             // updated whenever keepServer starts a server on a new port
 
 // An app started from the Finder or a launcher does not get the shell's PATH, so the usual install locations are
-// looked at too. FREEHAND_BIN names the command outright.
+// looked at too. FREEHAND_BIN names the command outright. Windows shims may be .exe or .cmd.
 function findFreehand() {
   if (process.env.FREEHAND_BIN) return process.env.FREEHAND_BIN;
+  const exe = process.platform === "win32" ? "freehand.exe" : "freehand";
   if (!app.isPackaged) {
-    const local = path.join(__dirname, "..", ".venv", process.platform === "win32" ? "Scripts" : "bin",
-      process.platform === "win32" ? "freehand.exe" : "freehand");
+    const local = path.join(__dirname, "..", ".venv", process.platform === "win32" ? "Scripts" : "bin", exe);
     try { fs.accessSync(local, fs.constants.X_OK); return local; } catch { /* use the installed CLI */ }
   }
-  const bundled = path.join(process.resourcesPath || __dirname, "freehand", "freehand");
+  const bundled = path.join(process.resourcesPath || __dirname, "freehand", exe);
   try { fs.accessSync(bundled, fs.constants.X_OK); return bundled; } catch { /* development checkout */ }
   const chosen = readState().cli;
   if (chosen) { try { fs.accessSync(chosen, fs.constants.X_OK); return chosen; } catch { /* moved */ } }
   const dirs = [...(process.env.PATH || "").split(path.delimiter), path.join(os.homedir(), ".local", "bin"),
-                "/opt/homebrew/bin", "/usr/local/bin"];
+                ...(process.platform === "win32" ? [] : ["/opt/homebrew/bin", "/usr/local/bin"])];
+  const names = process.platform === "win32" ? ["freehand.exe", "freehand.cmd", "freehand.bat"] : ["freehand"];
   for (const dir of dirs) {
-    const candidate = path.join(dir, "freehand");
-    try {
-      fs.accessSync(candidate, fs.constants.X_OK);
-      return candidate;
-    } catch {
-      // not here
+    if (!dir) continue;
+    for (const name of names) {
+      const candidate = path.join(dir, name);
+      try {
+        fs.accessSync(candidate, fs.constants.X_OK);
+        return candidate;
+      } catch {
+        // not here
+      }
     }
   }
   return null;
+}
+
+// The bundled app puts Git's bash and git beside the CLI under resources/git on Windows, so the agent's bash tool,
+// the workbench terminal and snapshot code work without a separate Git installation.
+function bundledEnv() {
+  const env = { ...process.env };
+  if (process.platform === "win32") {
+    const resources = process.resourcesPath || __dirname;
+    const git = [path.join(resources, "freehand", "git"), path.join(resources, "git")]
+      .find((dir) => fs.existsSync(path.join(dir, "bin", "bash.exe")));
+    if (git) {
+      if (!env.FREEHAND_BASH) env.FREEHAND_BASH = path.join(git, "bin", "bash.exe");
+      env.PATH = [path.join(git, "cmd"), path.join(git, "bin"), path.join(git, "usr", "bin"),
+                  env.PATH || ""].join(path.delimiter);
+    }
+  }
+  return env;
 }
 
 const statePath = () => path.join(app.getPath("userData"), "state.json");
@@ -91,7 +117,11 @@ const rememberFolder = (folder) => { if (folder === null || isFolder(folder)) re
 function startServer(bin) {
   return new Promise((resolve, reject) => {
     let out = "", err = "";
-    const run = spawn(bin, ["web", "--background"], { cwd: lastFolder(), stdio: ["ignore", "pipe", "pipe"] });
+    const options = { cwd: lastFolder(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: bundledEnv() };
+    // Node refuses to start a .cmd/.bat shim directly; cmd.exe runs it (with the path quoted for spaces).
+    const run = process.platform === "win32" && /\.(cmd|bat)$/i.test(bin)
+      ? spawn(`"${bin}"`, ["web", "--background"], { ...options, shell: true })
+      : spawn(bin, ["web", "--background"], options);
     const timer = setTimeout(() => { run.kill();
       reject(new Error("Local service startup timed out (45 seconds).")); }, 45000);
     run.on("error", (error) => { clearTimeout(timer); reject(error); });
@@ -207,6 +237,87 @@ function buildMenu() {
   ]));
 }
 
+function showWindow() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+// The Windows system tray: the icon is there while Freehand runs; its menu opens the window, starts a session or
+// quits. Closing the window still exits the app (no lingering tray-only process).
+function createTray() {
+  if (tray || SMOKE || process.platform !== "win32" || typeof Tray !== "function" || typeof Menu !== "function")
+    return;
+  let icon = TRAY_ICON;
+  try {
+    if (nativeImage && typeof nativeImage.createFromPath === "function" && fs.existsSync(TRAY_ICON)) {
+      const loaded = nativeImage.createFromPath(TRAY_ICON);
+      icon = loaded.isEmpty() ? nativeImage.createFromBuffer(fs.readFileSync(TRAY_ICON)) : loaded;
+    }
+  } catch { /* fall back to the path */ }
+  try {
+    tray = new Tray(icon);
+  } catch {
+    tray = null;
+    return;
+  }
+  tray.setToolTip("Freehand");
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "Open Freehand", click: showWindow },
+    { label: "New Session", click: () => { showWindow(); tell("new"); } },
+    { type: "separator" },
+    { label: "Quit Freehand", click: () => app.quit() },
+  ]));
+  tray.on("click", showWindow);
+  tray.on("double-click", showWindow);
+}
+
+// Quitting (tray menu, File → Quit) ends Freehand: stop the local service first so no freehand.exe / python process
+// stays behind. A running turn is interrupted once (as Esc would); if the service still does not exit, its process
+// tree is ended. Closing the window alone never gets here on Windows: it hides to the tray and keeps everything going.
+async function stopLocalService() {
+  if (!address) return;
+  const base = new URL(address);
+  const token = base.searchParams.get("token");
+  const call = (route, method = "GET", body) => fetch(base.origin + route, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    signal: AbortSignal.timeout(3500),
+  });
+  try {
+    let answer = await call("/api/shutdown", "POST", {});
+    if (answer.status === 409) {                    // something is running: interrupt it as Esc would, then stop
+      const state = await (await call("/api/state")).json().catch(() => ({}));
+      const listed = [...(state.sessions || []), ...((state.no_project || {}).sessions || [])];
+      for (const item of listed) {
+        if (item && typeof item.id === "string") await call(`/api/sessions/${item.id}/interrupt`, "POST", {})
+          .catch(() => {});
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await call("/api/shutdown", "POST", {});
+    }
+  } catch { /* the service already stopped */ }
+  const home = process.env.FREEHAND_HOME || path.join(os.homedir(), ".freehand");
+  try {
+    const state = JSON.parse(fs.readFileSync(path.join(home, "web.json"), "utf8"));
+    const pid = state && Number(state.pid);
+    if (!pid) return;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      try { process.kill(pid, 0); } catch { return; }          // exited
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    await new Promise((resolve) => {                 // still alive: end the daemon and everything it started
+      try {
+        const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+        killer.on("exit", resolve);
+        killer.on("error", resolve);
+      } catch { resolve(); }
+    });
+  } catch { /* no web.json: the service already exited */ }
+}
+
 function createWindow(url) {
   allowedOrigin = new URL(url).origin;
   const bounds = readState().bounds || {};
@@ -218,6 +329,9 @@ function createWindow(url) {
     backgroundColor: nativeTheme?.shouldUseDarkColors ? "#0f0f11" : "#ffffff",
     // on macOS the page draws its own top edge and the window's buttons sit in the sidebar
     ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" } : {}),
+    // on Windows too: no native caption or border, while thickFrame keeps the shadow, snap and edge resizing and
+    // roundedCorners keeps Windows 11's rounded window corners
+    ...(process.platform === "win32" ? { frame: false, roundedCorners: true, thickFrame: true } : {}),
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false,
                       sandbox: true },
   });
@@ -225,13 +339,27 @@ function createWindow(url) {
     require("./development").install(win.webContents.session,
       path.join(__dirname, "..", "src", "freehand", "web"), () => allowedOrigin);
   }
-  win.on("close", () => { if (!SMOKE && !win.isFullScreen()) remember({ bounds: win.getNormalBounds() }); });
+  // Windows: closing the window (the page's ×, the taskbar, Alt+F4) hides it to the system tray and leaves the app
+  // and its local service (running turns, terminals) going. Only quitting — the tray menu's Quit Freehand, File →
+  // Quit — ends the app, and that stops the local service first.
+  win.on("close", (event) => {
+    if (!SMOKE && !win.isFullScreen()) remember({ bounds: win.getNormalBounds() });
+    if (process.platform === "win32" && !SMOKE && !app.isQuitting) {
+      event.preventDefault();
+      win.hide();
+    }
+  });
   win.on("focus", () => {
     notices.clear();
     unseenTurns = 0;
     if (app.dock) app.dock.setBadge("");
     win.flashFrame(false);
   });
+  // the page's own title bar (Windows) shows a restore glyph while the window is maximized
+  const sendWindowState = () => { if (win && !win.isDestroyed()) win.webContents.send("window-state", win.isMaximized()); };
+  win.on("maximize", sendWindowState);
+  win.on("unmaximize", sendWindowState);
+  win.webContents.on("did-finish-load", sendWindowState);
   // The window shows Freehand's own page and nothing else: links the model writes open in the browser.
   win.webContents.setWindowOpenHandler(({ url: target }) => {
     if (/^https?:\/\//.test(target)) shell.openExternal(target);
@@ -285,6 +413,7 @@ function createWindow(url) {
     }
   });
   win.on("closed", () => { win = null; notices.close(); });
+  createTray();
 }
 
 ipcMain.handle("pick-folder", (event) => { assertTrusted(event); return pickFolder(); });
@@ -319,6 +448,13 @@ ipcMain.on("attention", (event) => {                 // a turn ended while the p
   unseenTurns += 1;
   if (app.dock) app.dock.setBadge(String(unseenTurns)); else win.flashFrame(true);
 });
+// the Windows window is frameless (the page draws its title bar): its minimise / maximise / close buttons come here
+ipcMain.on("window-control", (event, action) => {
+  if (!trusted(event) || !win) return;
+  if (action === "minimize") win.minimize();
+  else if (action === "maximize") { if (win.isMaximized()) win.unmaximize(); else win.maximize(); }
+  else if (action === "close") win.close();
+});
 
 // A check of a build is an app of its own: with the app's folder it would find the open app's lock and quit at once,
 // reporting nothing, as if it had passed (and bring the open app's window forward).
@@ -326,10 +462,19 @@ if (SMOKE) app.setPath("userData", fs.mkdtempSync(path.join(os.tmpdir(), "freeha
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.on("before-quit", () => { app.isQuitting = true; });   // the server and its running turns carry on
-  app.on("window-all-closed", () => app.quit());
+  app.on("second-instance", showWindow);              // brings a window hidden in the tray back as well
+  app.on("before-quit", (event) => {
+    app.isQuitting = true;
+    if (tray) { tray.destroy(); tray = null; }
+    if (quitting) return;
+    quitting = true;
+    event.preventDefault();                      // finish stopping the local service before the app exits
+    const cap = new Promise((resolve) => setTimeout(resolve, 7000));
+    Promise.race([stopLocalService(), cap]).catch(() => {}).finally(() => app.quit());
+  });
+  app.on("window-all-closed", () => { if (process.platform !== "win32") app.quit(); });   // Windows stays in the tray
   app.whenReady().then(async () => {
+    if (process.platform === "win32") app.setAppUserModelId("com.microsoft.freehand");   // taskbar grouping, notices
     if (app.dock && !app.isPackaged) app.dock.setIcon(DOCK_ICON);   // run from source, the Dock would show Electron's
     buildMenu();
     await launchWithRecovery();
@@ -454,9 +599,10 @@ async function checkUpdates() {
   if (!installedUpdates) {
     const metadata = require("./package.json");
     let packageType = process.env.APPIMAGE ? "AppImage" : "";
-    if (process.platform === "linux" && !packageType) {
+    if ((process.platform === "linux" || process.platform === "win32") && !packageType) {
+      // Linux deb/rpm and the Windows NSIS installer leave resources/package-type; unpacked builds lack it.
       try { packageType = fs.readFileSync(path.join(process.resourcesPath, "package-type"), "utf8").trim(); }
-      catch { /* unpacked Linux builds use manual downloads */ }
+      catch { /* unpacked builds use manual downloads */ }
     }
     const { createUpdates, prepareMacInstall } = require("./updates");
     installedUpdates = createUpdates({ currentVersion: app.getVersion(),

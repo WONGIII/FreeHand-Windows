@@ -66,7 +66,8 @@ def test_a_gateway_or_a_local_server_needs_no_credentials():
 def test_a_saved_api_key_signs_requests_and_is_never_printed(tmp_path, monkeypatch, capsys, isolated_home):
     monkeypatch.setattr(sys, "stdin", io.StringIO("sk-saved-key\n"))
     assert cli.main(["login", "openai"]) == 0
-    assert stat.S_IMODE((isolated_home / "auth.json").stat().st_mode) == 0o600
+    if sys.platform != "win32":        # POSIX mode bits; Windows privacy comes from the user profile's ACL
+        assert stat.S_IMODE((isolated_home / "auth.json").stat().st_mode) == 0o600
     assert providers.api_key("OPENAI_API_KEY") == "sk-saved-key"
     assert session.credentials_problem({"provider": "openai-responses"}) is None
     assert cli.main(["status"]) == 0

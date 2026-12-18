@@ -7,11 +7,11 @@ const yaml = require("js-yaml");
 const semver = require("semver");
 const REPO = "microsoft/FreeHand";
 
-function settings(version, channel, macSigned) {
+function settings(version, channel, macSigned, winSigned = false) {
   if (semver.valid(version) !== version || !["preview", "stable"].includes(channel)
-    || typeof macSigned !== "boolean") throw new Error("Invalid release settings");
-  if (channel === "stable" && (!macSigned || semver.prerelease(version))) {
-    throw new Error("Stable releases require signed macOS builds and a stable version");
+    || typeof macSigned !== "boolean" || typeof winSigned !== "boolean") throw new Error("Invalid release settings");
+  if (channel === "stable" && (!macSigned || !winSigned || semver.prerelease(version))) {
+    throw new Error("Stable releases require signed macOS and Windows builds and a stable version");
   }
 }
 
@@ -26,17 +26,19 @@ function assets(version) {
     `Freehand-${version}.dmg`, `Freehand-${version}-arm64.dmg`];
   const linux = [`Freehand-${version}.AppImage`, `freehand-desktop_${version}_amd64.deb`,
     `freehand-desktop-${version}.x86_64.rpm`];
-  return { mac, linux };
+  const win = [`Freehand-${version}-win-x64-setup.exe`, `Freehand-${version}-win-x64.zip`];
+  return { mac, linux, win };
 }
 
-async function merge(input, output, { version, channel, macSigned }) {
-  settings(version, channel, macSigned);
+async function merge(input, output, { version, channel, macSigned, winSigned = false }) {
+  settings(version, channel, macSigned, winSigned);
   if (fs.existsSync(output)) throw new Error("Output directory must not already exist");
-  const { mac, linux } = assets(version);
+  const { mac, linux, win } = assets(version);
   const sources = [
     ["Freehand-macos-15-intel", "latest-mac.yml", [mac[0], mac[2]]],
     ["Freehand-macos-15", "latest-mac.yml", [mac[1], mac[3]]],
     ["Freehand-ubuntu-24.04", "latest-linux.yml", linux],
+    ["Freehand-windows-latest", "latest.yml", [win[0]]],
   ];
   const entries = new Map(), copies = new Map(), metadata = new Map();
   for (const [directory, manifest, expected] of sources) {
@@ -54,7 +56,7 @@ async function merge(input, output, { version, channel, macSigned }) {
         || file.sha512 !== await hashFile(source, "sha512", "base64")) throw new Error(`Invalid asset: ${file.url}`);
       entries.set(file.url, { ...file, size });
       copies.set(file.url, source);
-      if (manifest === "latest-mac.yml") {
+      if (manifest === "latest-mac.yml" || manifest === "latest.yml") {
         const blockmap = `${source}.blockmap`;
         if (!fs.lstatSync(blockmap).isFile() || !fs.statSync(blockmap).size) throw new Error("Missing blockmap");
         copies.set(`${file.url}.blockmap`, blockmap);
@@ -67,13 +69,18 @@ async function merge(input, output, { version, channel, macSigned }) {
       }
     } else metadata.set(manifest, info);
   }
+  // The portable Windows zip is a manual download beside the NSIS installer: latest.yml does not list it.
+  const winZip = path.join(input, "Freehand-windows-latest", win[1]);
+  if (!fs.lstatSync(winZip).isFile()) throw new Error("Missing Windows zip");
+  copies.set(win[1], winZip);
   fs.mkdirSync(output, { recursive: true });
   for (const [name, source] of copies) fs.copyFileSync(source, path.join(output, name));
-  for (const [manifest, names] of [["latest-mac.yml", mac], ["latest-linux.yml", linux]]) {
+  for (const [manifest, names] of [["latest-mac.yml", mac], ["latest-linux.yml", linux], ["latest.yml", [win[0]]]]) {
     const original = metadata.get(manifest);
     const info = { version, files: names.map((name) => entries.get(name)), path: names[0],
       sha512: entries.get(names[0]).sha512, freehandUpdateChannel: channel,
-      ...(manifest === "latest-mac.yml" ? { freehandMacSigned: macSigned } : {}) };
+      ...(manifest === "latest-mac.yml" ? { freehandMacSigned: macSigned } : {}),
+      ...(manifest === "latest.yml" ? { freehandWinSigned: winSigned } : {}) };
     for (const key of ["releaseDate", "releaseName", "releaseNotes", "minimumSystemVersion", "stagingPercentage"]) {
       if (original[key] !== undefined) info[key] = original[key];
     }
@@ -86,8 +93,8 @@ async function merge(input, output, { version, channel, macSigned }) {
   fs.writeFileSync(path.join(output, "SHA256SUMS-desktop.txt"), checksums.join("\n") + "\n");
 }
 
-function publish(directory, { version, channel, macSigned, commit }, run = execFileSync) {
-  settings(version, channel, macSigned);
+function publish(directory, { version, channel, macSigned, winSigned = false, commit }, run = execFileSync) {
+  settings(version, channel, macSigned, winSigned);
   if (!/^[a-f0-9]{40}$/.test(commit)) throw new Error("A full release commit is required");
   const gh = (args) => run("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const tag = `v${version}`;
@@ -106,16 +113,17 @@ function publish(directory, { version, channel, macSigned, commit }, run = execF
     }
     if (object.type !== "commit" || object.sha !== commit) throw new Error("Existing tag points to another commit");
   }
-  const { mac, linux } = assets(version);
-  const expected = [...mac, ...linux, ...mac.map((name) => `${name}.blockmap`),
-    "latest-mac.yml", "latest-linux.yml", "SHA256SUMS-desktop.txt"].sort();
+  const { mac, linux, win } = assets(version);
+  const expected = [...mac, ...linux, ...win, ...mac.map((name) => `${name}.blockmap`),
+    `${win[0]}.blockmap`, "latest-mac.yml", "latest-linux.yml", "latest.yml", "SHA256SUMS-desktop.txt"].sort();
   if (JSON.stringify(fs.readdirSync(directory).sort()) !== JSON.stringify(expected)) {
     throw new Error("Release directory must contain exactly the merged desktop assets");
   }
-  for (const manifest of ["latest-mac.yml", "latest-linux.yml"]) {
+  for (const manifest of ["latest-mac.yml", "latest-linux.yml", "latest.yml"]) {
     const info = yaml.load(fs.readFileSync(path.join(directory, manifest), "utf8"));
     if (info.version !== version || info.freehandUpdateChannel !== channel
-      || (manifest === "latest-mac.yml" && info.freehandMacSigned !== macSigned)) {
+      || (manifest === "latest-mac.yml" && info.freehandMacSigned !== macSigned)
+      || (manifest === "latest.yml" && info.freehandWinSigned !== winSigned)) {
       throw new Error("Release metadata does not match publishing settings");
     }
   }
@@ -123,6 +131,10 @@ function publish(directory, { version, channel, macSigned, commit }, run = execF
   const notes = [`Desktop ${channel} build. Verify installation and upgrades on each target before publishing.`];
   if (!macSigned) {
     notes.push("macOS previews are ad-hoc signed, not notarized. Install manually; no in-place Mac updates.");
+  }
+  if (!winSigned) {
+    notes.push("Windows previews are not Authenticode signed: SmartScreen warns, and stable in-place updates "
+      + "need signed builds.");
   }
   notes.push("Users of 0.1.0/0.1.1 must install a release containing the new updater manually once.");
   gh(["release", "create", tag, ...files, "--repo", REPO, "--draft", "--target", commit,
@@ -132,13 +144,28 @@ function publish(directory, { version, channel, macSigned, commit }, run = execF
 }
 
 if (require.main === module) {
-  const [command, input, output, channel, signed, commit] = process.argv.slice(2);
-  const options = { version: require("../package.json").version, channel, macSigned: signed === "true", commit };
+  // merge <input> <output> <channel> <macSigned> <winSigned> [commit]
+  // publish <output> <channel> <macSigned> <winSigned> <commit>
+  // validate <channel> <macSigned> <winSigned>
+  const argv = process.argv.slice(2);
+  const command = argv[0];
+  const version = require("../package.json").version;
   Promise.resolve().then(() => {
-    if (!["true", "false"].includes(signed)) throw new Error("Specify whether macOS builds are signed");
-    if (command === "merge") return merge(input, output, options);
-    if (command === "publish") return publish(output, options);
-    throw new Error("Expected merge or publish");
+    if (command === "validate") {
+      settings(version, argv[1], argv[2] === "true", argv[3] === "true");
+      console.log(`Release settings valid: version ${version}, channel ${argv[1]}, macOS signed ${argv[2]}, ` +
+        `Windows signed ${argv[3]}`);
+      return;
+    }
+    // merge: [command, input, output, channel, macSigned, winSigned, commit]
+    // publish: [command, output, channel, macSigned, winSigned, commit]
+    const [channel, macText, winText, commit] = argv.slice(command === "merge" ? 3 : 2);
+    if (!["true", "false"].includes(macText)) throw new Error("Specify whether macOS builds are signed");
+    if (!["true", "false"].includes(winText)) throw new Error("Specify whether Windows builds are signed");
+    const options = { version, channel, macSigned: macText === "true", winSigned: winText === "true", commit };
+    if (command === "merge") return merge(argv[1], argv[2], options);
+    if (command === "publish") return publish(argv[1], options);
+    throw new Error("Expected merge, publish or validate");
   }).catch((error) => { console.error(error.message); process.exitCode = 1; });
 }
 module.exports = { merge, publish, settings };

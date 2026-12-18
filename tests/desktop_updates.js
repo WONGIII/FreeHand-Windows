@@ -6,7 +6,8 @@ const { createUpdates, publishedReleases, latestRelease, installerURL, prepareMa
 const base = "https://github.com/microsoft/FreeHand/releases";
 function release(version = "0.2.0", changes = {}) {
   const names = [`Freehand-${version}-arm64.dmg`, `Freehand-${version}.dmg`, `Freehand-${version}.AppImage`,
-    `freehand-desktop_${version}_amd64.deb`, `freehand-desktop-${version}.x86_64.rpm`];
+    `freehand-desktop_${version}_amd64.deb`, `freehand-desktop-${version}.x86_64.rpm`,
+    `Freehand-${version}-win-x64-setup.exe`, `Freehand-${version}-win-x64.zip`];
   return { tag_name: `v${version}`, draft: false, prerelease: true,
     assets: names.map((name) => ({ name, browser_download_url: `${base}/download/v${version}/${name}` })), ...changes };
 }
@@ -21,7 +22,8 @@ function fixture(options = {}) {
     calls.push(["check"]);
     return { updateInfo: { version: "0.2.0", freehandMacSigned: true,
       files: ["Freehand-0.2.0-arm64-mac.zip", "Freehand-0.2.0-mac.zip", "Freehand-0.2.0.AppImage",
-        "freehand-desktop_0.2.0_amd64.deb"].map((url) => ({ url, sha512: "fixture-hash" })) } };
+        "freehand-desktop_0.2.0_amd64.deb", "Freehand-0.2.0-win-x64-setup.exe"]
+        .map((url) => ({ url, sha512: "fixture-hash" })) } };
   };
   engine.downloadUpdate = async () => { calls.push(["download"]); };
   engine.quitAndInstall = (...args) => { calls.push(["quit", ...args]); };
@@ -75,6 +77,9 @@ test("manual links select the exact architecture and package, never arbitrary as
   assert.ok(installerURL(release(), "linux", "x64", "AppImage").endsWith(".AppImage"));
   assert.ok(installerURL(release(), "linux", "x64", "rpm").endsWith(".x86_64.rpm"));
   assert.equal(installerURL(release(), "linux", "arm64"), null);
+  assert.ok(installerURL(release(), "win32", "x64", "nsis").endsWith("Freehand-0.2.0-win-x64-setup.exe"));
+  assert.ok(installerURL(release(), "win32", "x64", "").endsWith("Freehand-0.2.0-win-x64-setup.exe"));
+  assert.equal(installerURL(release(), "win32", "arm64"), null);
   const malicious = release();
   malicious.assets.forEach((asset) => { asset.browser_download_url = "https://example.invalid/installer"; });
   assert.equal(installerURL(malicious, "darwin", "arm64"), null);
@@ -195,6 +200,44 @@ test("Linux AppImage and deb use native updates; stable clients opt out of prere
     await f.check();
     assert.equal(f.count("quit"), 1); assert.equal(f.engine.allowPrerelease, false);
   }
+});
+
+test("Windows NSIS builds update in place; unpacked and zipped copies download the official installer", async () => {
+  const nsis = fixture({ platform: "win32", arch: "x64", packageType: "nsis" });
+  nsis.answers.push(0, 0);
+  await nsis.check();
+  assert.equal(nsis.count("download"), 1);
+  assert.equal(nsis.count("verify"), 0);            // no Mac-only signature staging on Windows
+  assert.equal(nsis.count("quit"), 1);
+  assert.deepEqual(nsis.calls.filter(([name]) => ["/api/ping", "save", "/api/shutdown", "quit"].includes(name)),
+    [["/api/ping"], ["save"], ["/api/shutdown"], ["quit", false, true]]);
+  for (const packageType of ["", "zip"]) {
+    const f = fixture({ platform: "win32", arch: "x64", packageType }); f.answers.push(0);
+    assert.match((await f.check()).message, /Opened the official download/);
+    assert.equal(f.count("updater"), 0);
+    assert.equal(f.calls.find(([name]) => name === "open")[1],
+      `${base}/download/v0.2.0/Freehand-0.2.0-win-x64-setup.exe`);
+  }
+});
+
+test("Windows stable releases need Authenticode-signed metadata; previews install in place unsigned", async () => {
+  const signedRelease = release("0.2.0", { prerelease: false });
+  const info = (signed) => ({ updateInfo: { version: "0.2.0", freehandWinSigned: signed,
+    files: [{ url: "Freehand-0.2.0-win-x64-setup.exe", sha512: "fixture-hash" }] } });
+  const unsigned = fixture({ platform: "win32", arch: "x64", packageType: "nsis", channel: "stable",
+    releases: async () => [signedRelease] });
+  unsigned.engine.checkForUpdates = async () => info(false);
+  unsigned.answers.push(0);
+  await unsigned.check();
+  assert.equal(unsigned.count("download"), 0);
+  assert.equal(unsigned.count("quit"), 0);
+  assert.match(unsigned.calls.find(([name]) => name === "dialog")[1].detail, /Authenticode/);
+  const signed = fixture({ platform: "win32", arch: "x64", packageType: "nsis", channel: "stable",
+    releases: async () => [signedRelease] });
+  signed.engine.checkForUpdates = async () => info(true);
+  signed.answers.push(0, 0);
+  await signed.check();
+  assert.equal(signed.count("download"), 1); assert.equal(signed.count("quit"), 1);
 });
 
 test("offline discovery is not reported as up to date; a later check can retry", async () => {

@@ -31,7 +31,9 @@ def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut
             if k == 1:
                 return send_json(self, 503, {"error": {"message": "overloaded, try again"}})
             if k in (2, 3):                                    # look around, then cut the transcript to its first item
-                cmd = "echo hello" if k == 2 else edit + str(h / "transcript.json")
+                # POSIX spelling and shell quoting: a C:\... argument would lose its backslashes in bash
+                import shlex
+                cmd = "echo hello" if k == 2 else edit + shlex.quote((h / "transcript.json").as_posix())
                 out = [{"type": "function_call", "id": f"fc{k}", "call_id": f"c{k}", "name": "bash",
                         "arguments": json.dumps({"command": cmd})}]
             else:

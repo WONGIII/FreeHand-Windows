@@ -376,6 +376,11 @@ def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tm
                                          headers={"Authorization": f"Bearer {token}"})
         with urllib.request.urlopen(request, timeout=20) as resp:
             assert json.loads(resp.read())["cwd"] == str(tmp_path.resolve())
+        if sys.platform == "win32":
+            # SIGINT cannot be sent to another process on Windows; a real console raises KeyboardInterrupt there.
+            proc.terminate()
+            proc.wait(20)
+            return
         proc.send_signal(signal.SIGINT)
         assert proc.wait(20) == 0
     finally:
@@ -922,7 +927,10 @@ def test_markdown_shows_a_local_image_and_leaves_one_on_the_web_a_link(tmp_path)
         pytest.skip("node is not installed")
     md = (P(server.__file__).parent / "web" / "md.js").read_text(encoding="utf-8")
     script = md + "\nconsole.log(markdown('Here: ![the chart](out/chart.png) and ![x](https://example.com/a.png)'));"
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+    # a file, not `node -e`: Windows caps the command line at 32767 characters and md.js is larger than that
+    check = tmp_path / "md_check.js"
+    check.write_text(script, encoding="utf-8")
+    out = subprocess.run(["node", str(check)], capture_output=True, text=True, check=True).stdout
     assert '<img class="md-img" alt="the chart" data-path="out/chart.png">' in out
     # the picture on the web is not fetched; the link carries only its site's icon
     web = out.split(" and ")[1]

@@ -74,6 +74,8 @@
     "Desktop": "桌面", "Mobile": "手机", "Local development server": "本地开发服务器",
     "Running": "运行中", "Failed / interrupted": "失败 / 中断", "Needs review": "待查看", "All": "全部",
     "Mark reviewed": "标记已查看", "Stop": "停止", "Clean up…": "清理…", "Restore": "恢复",
+    "Minimize window": "最小化窗口", "Maximize window": "最大化窗口", "Restore window": "还原窗口",
+    "Close window": "关闭窗口",
     "Delete permanently…": "永久删除…", "Trash is empty.": "废纸篓为空。", "No managed workspaces yet.": "暂无托管工作空间。",
     "This month": "本月", "Last 7 days": "最近 7 天", "All time": "全部时间", "Protocol": "协议",
     "Default model": "默认模型", "Custom API endpoint": "自定义 API 地址", "API key environment variable": "API 密钥变量名",

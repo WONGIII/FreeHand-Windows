@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import time
 from urllib.parse import quote
 
@@ -58,7 +60,8 @@ def test_state_survives_server_ports_and_merges_separate_drafts(client, tmp_path
         assert other.request("/api/workbench/state", token=False)[0] == 403
         assert other.request("/api/workbench/state", {"changes": {}}, headers={"Origin": "https://bad.test"})[0] == 403
         assert post(other, "state", changes={"not-a-preference": "x"})[0] == 400
-        assert (auth.home() / "workbench.sqlite3").stat().st_mode & 0o777 == 0o600
+        if sys.platform != "win32":     # POSIX mode bits; Windows relies on the user profile's ACL
+            assert (auth.home() / "workbench.sqlite3").stat().st_mode & 0o777 == 0o600
     finally:
         other.close()
     assert post(client, "state", changes={"freehand.drafts": {"a": None}})[0] == 200
@@ -199,8 +202,10 @@ def test_terminal_interaction_interrupt_and_owner_isolation(client):
     wait_until(lambda: "term-ready" in output(), what="interactive terminal output")
     assert post(client, "terminal", sid, action="resize", id=tid, rows=40, cols=110)[0] == 200
     post(client, "terminal", sid, action="input", id=tid, text="sleep 30\n")
+    wait_until(lambda: "sleep 30" in output(), what="the sleep command to be echoed")   # ConPTY starts shells slower
     time.sleep(0.2)
     assert post(client, "terminal", sid, action="input", id=tid, text="\x03")[0] == 200
+    time.sleep(0.2)
     post(client, "terminal", sid, action="input", id=tid, text="printf 'after-%s\\n' interrupt\n")
     wait_until(lambda: "after-interrupt" in output(), what="terminal interrupt")
     assert post(client, "terminal", sid, action="close", id=tid)[0] == 200
@@ -327,7 +332,11 @@ def test_editor_argv_and_busy_folder_writes(client, monkeypatch):
     calls = []
     monkeypatch.setattr(workbench, "run", lambda cwd, args, timeout=20: calls.append(args) or "")
     assert post(client, "editor", sid, editor="code", path="a space.py", line=7)[0] == 200
-    assert calls == [["code", "--goto", str(c.cwd / "a space.py") + ":7"]]
+    if sys.platform == "win32":        # the shim is resolved to the editor's own executable when it can be found
+        assert os.path.basename(calls[0][0]).lower() in ("code", "code.exe", "code.cmd")
+        assert calls[0][1:] == ["--goto", str(c.cwd / "a space.py") + ":7"]
+    else:
+        assert calls == [["code", "--goto", str(c.cwd / "a space.py") + ":7"]]
     assert post(client, "editor", sid, editor="arbitrary-executable")[0] == 400
     c.busy = True
     try:

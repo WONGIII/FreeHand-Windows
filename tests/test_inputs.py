@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 
 import pytest
 from prompt_toolkit.document import Document
@@ -12,6 +13,8 @@ from freehand import inputs, session
 from repl_driver import Driver, wait_until
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+# Path spellings with backslash-escaped spaces (and `~` HOME lookups) are POSIX; on Windows a backslash is a separator.
+posix_paths = pytest.mark.skipif(sys.platform == "win32", reason="POSIX path spelling")
 
 
 def completions(completer, text):
@@ -45,6 +48,7 @@ def test_file_index_outside_git_skips_hidden_and_dependency_dirs(tmp_path):
     assert inputs.FileIndex(tmp_path).list() == ["notes.md"]
 
 
+@posix_paths
 def test_images_named_in_a_message_are_found_however_they_are_written(tmp_path):
     (tmp_path / "Screen Shot.png").write_bytes(PNG)
     (tmp_path / "pics").mkdir()
@@ -58,6 +62,7 @@ def test_images_named_in_a_message_are_found_however_they_are_written(tmp_path):
     assert len(problems) == 1 and "fake.png was not attached (not a valid image)" in problems[0]
 
 
+@posix_paths
 def test_a_macos_screenshot_name_with_its_narrow_no_break_space_is_found(tmp_path):
     # macOS writes "…11.27.37\u202fAM.png"; a terminal escapes a dragged file's plain spaces but not that one
     (tmp_path / "Screenshot 2026-11-03 at 11.27.37\u202fAM.png").write_bytes(PNG)
@@ -181,6 +186,7 @@ def test_windows_paths_are_not_converted_outside_linux(tmp_path, monkeypatch):
     assert inputs.image_path(r"C:\Pictures\shot.png", tmp_path) is None
 
 
+@posix_paths
 @pytest.mark.parametrize("raw", [r"literal\name.png", r"Screen\ Shot.png", r"C:\Pictures\shot.png"])
 @pytest.mark.parametrize("quote", ["", "'", '"'])
 def test_literal_image_paths_take_priority_over_shell_unescaping(tmp_path, monkeypatch, raw, quote):
@@ -199,6 +205,7 @@ def test_literal_image_paths_take_priority_over_shell_unescaping(tmp_path, monke
     assert inputs.image_path(spelling, tmp_path) == path
 
 
+@posix_paths
 @pytest.mark.parametrize("spelling", ["Screen\\ Shot.png", "'Screen Shot.png'", '"Screen Shot.png"',
                                      "./Screen\\ Shot.png", "~/Screen\\ Shot.png"])
 def test_posix_image_paths_still_resolve_in_both_entry_points(tmp_path, monkeypatch, spelling):

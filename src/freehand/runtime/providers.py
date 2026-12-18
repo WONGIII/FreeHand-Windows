@@ -498,6 +498,24 @@ def _wsclient() -> Any:
     return wsclient
 
 
+def _hard_close_windows(sock: Any) -> None:
+    """closesocket on Windows after detach(): shutdown() there does not wake another thread's blocked recv/select."""
+    try:
+        fd = sock.detach()
+    except OSError:
+        return
+    if fd is None or fd < 0:
+        return
+    try:
+        import ctypes
+        ws2 = ctypes.WinDLL("ws2_32")
+        ws2.closesocket.argtypes = [ctypes.c_size_t]
+        ws2.closesocket.restype = ctypes.c_int
+        ws2.closesocket(fd)
+    except Exception:  # noqa: BLE001 -- the aborted read is already unblocked or fails at its own timeout
+        pass
+
+
 def _abort_socket(sock: Any) -> None:
     """Wake a thread blocked in connect/handshake/recv without waiting for a socket timeout."""
     if sock is None:
@@ -505,10 +523,13 @@ def _abort_socket(sock: Any) -> None:
     try:
         sock.shutdown(socket.SHUT_RDWR)
     except OSError:
-        try:
-            sock.close()
-        except OSError:
-            pass
+        if os.name != "nt":
+            try:
+                sock.close()
+            except OSError:
+                pass
+    if os.name == "nt":
+        _hard_close_windows(sock)
 
 
 class _SocketTracker:

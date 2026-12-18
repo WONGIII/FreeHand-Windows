@@ -145,10 +145,12 @@ def test_strict_gateway_accepts_snapshots_without_embedding_bytes_in_history(
     if readable:
         path.write_bytes(PNG)
     additions = messages({"type": "image", "path": str(path)}, nested)
+    # base64 keeps the JSON (with Windows backslashes in paths) out of the shell's quoting rules
+    payload = base64.b64encode(json.dumps(additions).encode("utf-8")).decode("ascii")
     edit = "\n".join([
-        "python3 - <<'PY'", "import json, os", "from pathlib import Path",
+        "python3 - <<'PY'", "import base64, json, os", "from pathlib import Path",
         "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'", "t = json.loads(p.read_text())",
-        f"t['items'].extend(json.loads({json.dumps(additions)!r}))", "p.write_text(json.dumps(t))", "PY"])
+        f"t['items'].extend(json.loads(base64.b64decode({payload!r}).decode()))", "p.write_text(json.dumps(t))", "PY"])
     def strict(body):
         if any(b.get("type") == "image" and "source" not in b
                for b in blocks(body["messages"])):

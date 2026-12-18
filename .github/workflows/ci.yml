@@ -180,10 +180,47 @@ jobs:
       - run: npm run test:updates
         working-directory: desktop
 
+  windows-desktop:
+    name: Windows desktop
+    needs: [scope, quality]
+    if: needs.scope.outputs.full == 'true'
+    timeout-minutes: 25
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - run: uv sync --locked --extra dev --python 3.12
+      - name: Windows portability and native shell tests
+        run: >-
+          uv run --no-sync pytest -q tests/test_runtime.py tests/test_server.py tests/test_workbench.py
+          tests/test_daemon.py tests/test_inputs.py tests/test_packaging.py tests/test_snapshots.py
+          tests/test_desktop_workbench.py tests/test_brand_assets.py tests/test_release_workflows.py
+          --durations=20 --junitxml=test-results/windows.xml -o faulthandler_timeout=120
+      - run: npm ci
+        working-directory: desktop
+      - run: uv run --no-sync python ../.github/scripts/npm_audit.py
+        working-directory: desktop
+      - run: npm run test:build-deps
+        working-directory: desktop
+      - run: npm run test:updates
+        working-directory: desktop
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: windows-desktop
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 7
+
   result:
     name: CI result
     if: always()
-    needs: [scope, quality, core, browser, runtime-python39, install-script, desktop-dependencies]
+    needs: [scope, quality, core, browser, runtime-python39, install-script, desktop-dependencies, windows-desktop]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from freehand import __version__, attachments, limits, safepath, session, workbench_state
-from freehand.runtime import auth
+from freehand.runtime import auth, filelock
 from freehand.terminals import Terminal
 
 
@@ -74,9 +74,56 @@ def all_records(trash: bool = False) -> list[dict]:
             if p.is_dir() and not p.is_symlink() and (p / "session.json").is_file()]
 
 
+# GUI editors install a .cmd shim on Windows (`code`, `cursor`); CreateProcess cannot start those directly.
+EDITOR_EXES = {"code": "Code.exe", "cursor": "Cursor.exe", "windsurf": "Windsurf.exe", "zed": "zed.exe"}
+
+
+def windows_command(args: list[str]) -> list[str] | str:
+    """Resolve *args[0]* through PATH and route `.cmd`/`.bat` shims through cmd.exe (with the logon-free /s /c form)."""
+    found = shutil.which(args[0])
+    if not found or not os.path.isfile(found):
+        return args
+    if found.lower().endswith((".cmd", ".bat")):
+        inner = subprocess.list2cmdline([found, *args[1:]])
+        return f'"{os.environ.get("ComSpec", "cmd.exe")}" /d /s /c "{inner}"'
+    return [found, *args[1:]]
+
+
+def editor_argv(editor: str, target: Path, line: int | None = None, *, windows: bool | None = None) -> list[str]:
+    """The command that opens *target* in *editor*, following Windows' `.cmd` shims to the editor's own .exe."""
+    args = [editor, str(target)]
+    if line is not None and target.is_file() and editor != "zed":
+        args = [editor, "--goto", f"{target}:{max(1, line)}"]
+    if not (os.name == "nt" if windows is None else windows):
+        return args
+    found = shutil.which(editor)
+    if not found:
+        return args
+    if found.lower().endswith(".exe"):
+        return [found, *args[1:]]
+    wanted = EDITOR_EXES.get(editor, "")
+    if wanted:
+        path = Path(found).resolve()
+        for parent in path.parents[:4]:
+            candidate = parent / wanted
+            if candidate.is_file():
+                return [str(candidate), *args[1:]]
+    return [found, *args[1:]]
+
+
+def absolute_destination(raw: str) -> bool:
+    """Whether *raw* is an absolute path (or `~`-relative) a person chose; Windows also accepts drive and UNC paths."""
+    if raw.startswith("~"):
+        return True
+    if os.name == "nt":
+        return bool(re.match(r"^[A-Za-z]:[\\/]", raw)) or raw.startswith("\\\\")
+    return raw.startswith("/")
+
+
 def run(cwd: Path, args: list[str], timeout: int = 20) -> str:
+    command: list[str] | str = windows_command(args) if os.name == "nt" else args
     try:
-        result = subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
+        result = subprocess.run(command, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
                                 encoding="utf-8", errors="replace", timeout=timeout,
                                 env={**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
                                      "GIT_LITERAL_PATHSPECS": "1", "GIT_TERMINAL_PROMPT": "0"})
@@ -360,16 +407,13 @@ def validate_advanced(values: dict) -> None:
 
 def locked(path: Path) -> bool:
     try:
-        import fcntl
-        with (path / ".state" / "session.lock").open("r") as stream:
-            try:
-                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                fcntl.flock(stream, fcntl.LOCK_UN)
-            except BlockingIOError:
-                return True
-    except (ImportError, OSError):
-        pass
-    return False
+        with (path / ".state" / "session.lock").open("r+b") as stream:
+            if filelock.try_lock(stream, shared=True):
+                filelock.unlock(stream)
+                return False
+            return True
+    except OSError:
+        return False
 
 
 class Workbench:
@@ -706,23 +750,23 @@ class Workbench:
                 raise WorkbenchError("Unknown terminal operation.")
             return {"ok": True}
         if action == "open-folder":
-            run(cwd, ["/usr/bin/open", str(cwd)] if sys.platform == "darwin" else ["xdg-open", str(cwd)])
+            if sys.platform == "win32":
+                os.startfile(str(cwd))  # noqa: S606 -- the person's own working folder
+            else:
+                run(cwd, ["/usr/bin/open", str(cwd)] if sys.platform == "darwin" else ["xdg-open", str(cwd)])
             return {"ok": True}
         if action == "editor":
             editor = data.get("editor") or "code"
             require(editor in ("code", "cursor", "windsurf", "zed"), "Choose a supported editor.")
             target = inside(cwd, data.get("path") or ".")
             line = int(data.get("line") or 1)
-            args = [editor, str(target)]
-            if target.is_file() and editor != "zed":
-                args = [editor, "--goto", f"{target}:{max(1, line)}"]
-            run(cwd, args)
+            run(cwd, editor_argv(editor, target, line))
             return {"ok": True}
         if action in ("save-as", "promote"):
             self.idle_folder(cwd)
             source = inside(cwd, data.get("path") or ".")
             raw = data.get("destination")
-            require(isinstance(raw, str) and raw.startswith(("/", "~")), "Choose an absolute destination path.")
+            require(isinstance(raw, str) and absolute_destination(raw), "Choose an absolute destination path.")
             target = Path(raw).expanduser().resolve()
             require(not target.exists(),
               "The destination already exists. Choose a new name; nothing was overwritten.", 409)

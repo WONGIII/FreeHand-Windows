@@ -134,6 +134,31 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .desktop.mac dialog, .desktop.mac .pop, .desktop.mac #toasts, .desktop.mac #scrim { -webkit-app-region: no-drag; }
 .desktop.mac:has(dialog[open]) :is(#head, #drawer > header, .drag),
 .desktop.mac:has(body > .pop) :is(#head, #drawer > header, .drag) { -webkit-app-region: no-drag; }
+/* on Windows the desktop window has no native title bar or border either (the frame keeps Windows 11's rounded
+   corners and shadow): the top strip drags the window, and the page draws minimize / maximize / close at the top
+   right where the caption's buttons would be */
+.desktop.win #side { padding-top: 46px; }
+.desktop.win .drag { display: block; position: absolute; top: 0; left: 0; width: 264px; height: 40px;
+                     -webkit-app-region: drag; }
+.desktop.win #head, .desktop.win #drawer > header { -webkit-app-region: drag; }
+.desktop.win #head { padding-right: 150px; }
+.desktop.win #drawer > header { padding-right: 150px; }
+.desktop.win #head button, .desktop.win #head h1, .desktop.win #drawer > header button {
+  -webkit-app-region: no-drag; }
+.desktop.win dialog, .desktop.win .pop, .desktop.win #toasts, .desktop.win #scrim { -webkit-app-region: no-drag; }
+.desktop.win:has(dialog[open]) :is(#head, #drawer > header, .drag),
+.desktop.win:has(body > .pop) :is(#head, #drawer > header, .drag) { -webkit-app-region: no-drag; }
+.win-controls { display: none; position: fixed; top: 0; right: 0; height: 62px; align-items: center; z-index: 1000;
+                -webkit-app-region: no-drag; }     /* the header's row: the buttons sit level with its tools */
+.desktop.win .win-controls { display: flex; }
+.win-ctl { width: 46px; height: 32px; border: 0; margin: 0; padding: 0; border-radius: 0; background: transparent;
+           color: var(--soft); display: inline-flex; align-items: center; justify-content: center; cursor: default; }
+.win-ctl svg.i { width: 11px; height: 11px; stroke-width: 1.3; pointer-events: none; }
+.win-ctl:hover { background: var(--hover); color: var(--ink); }
+.win-ctl:active { background: var(--press); }
+.win-ctl.close:hover { background: #c42b1c; color: #fff; }
+.win-ctl.close:active { background: #b1291b; color: #fff; }
+.win-ctl:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -3px; }
 .brand { display: flex; align-items: center; justify-content: space-between; padding: 2px 0 12px 8px; }
 .brand-tools { display: flex; gap: 2px; }
 .logo { display: block; line-height: 0; }

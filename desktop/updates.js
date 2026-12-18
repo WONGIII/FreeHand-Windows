@@ -27,6 +27,10 @@ function latestRelease(releases, current, channel) {
   }).sort((a, b) => semver.rcompare(a.tag_name.slice(1), b.tag_name.slice(1)))[0] || null;
 }
 
+function windowsSetupName(version, arch) {
+  return `Freehand-${version}-win-${arch}-setup.exe`;
+}
+
 function installerNames(version, platform, arch, packageType) {
   if (platform === "darwin" && arch === "arm64") return [`Freehand-${version}-arm64.dmg`];
   if (platform === "darwin" && arch === "x64") return [`Freehand-${version}.dmg`];
@@ -35,6 +39,7 @@ function installerNames(version, platform, arch, packageType) {
     if (packageType === "rpm") return [`freehand-desktop-${version}.x86_64.rpm`];
     return [`Freehand-${version}.AppImage`];
   }
+  if (platform === "win32" && arch === "x64") return [windowsSetupName(version, arch)];
   return [];
 }
 
@@ -134,6 +139,7 @@ function createUpdates({ currentVersion, channel, platform, arch, packageType, m
     const release = latestRelease(await releases(channel), currentVersion, channel);
     if (!release) return { message: `You're up to date on the ${channel} channel.` };
     if ((platform === "darwin" && !macSigned) || (platform === "linux" && !["AppImage", "deb"].includes(packageType))
+      || (platform === "win32" && packageType !== "nsis")
       || !installerNames(release.tag_name.slice(1), platform, arch, packageType).length) {
       return manual(release, platform === "darwin"
         ? "This Mac build cannot install updates in place: a Developer ID signature is required."
@@ -149,6 +155,10 @@ function createUpdates({ currentVersion, channel, platform, arch, packageType, m
       if (!found || found.updateInfo.version !== release.tag_name.slice(1)) throw new Error("Missing update metadata");
       if (platform === "darwin" && found.updateInfo.freehandMacSigned !== true) {
         return manual(release, "This release is not marked Developer ID signed; automatic installation is disabled.");
+      }
+      // Windows preview builds update in place while unsigned (as on Linux); stable releases require Authenticode.
+      if (platform === "win32" && channel !== "preview" && found.updateInfo.freehandWinSigned !== true) {
+        return manual(release, "This release is not marked Authenticode signed; automatic installation is disabled.");
       }
       const version = release.tag_name.slice(1);
       const expected = platform === "darwin"
@@ -183,4 +193,5 @@ function createUpdates({ currentVersion, channel, platform, arch, packageType, m
   };
 }
 
-module.exports = { createUpdates, publishedReleases, latestRelease, installerNames, installerURL, prepareMacInstall };
+module.exports = { createUpdates, publishedReleases, latestRelease, installerNames, installerURL, prepareMacInstall,
+  windowsSetupName };

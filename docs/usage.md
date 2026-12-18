@@ -194,8 +194,9 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   project sessions share a folder; deleting a conversation or running `freehand gc` does not delete these files.
   Remove a workspace yourself when you no longer need it. Commands still run with your permissions, not in a sandbox.
 - **Files in replies.** Click a local Markdown link (`[review](output/review.pdf)`) to open a document in its
-  default application. Use the `⋯` next to it, or right-click it, for **Show in Finder** (macOS), **Open in Preview**
-  (PDFs and images on macOS), **Preview in sidebar**, **Download**, and **Copy path**. Images in replies also
+  default application. Use the `⋯` next to it, or right-click it, for **Show in Finder** (macOS) or **Show in
+  folder** (Windows and Linux), **Open in Preview** (PDFs and images on macOS), **Preview in sidebar**, **Download**,
+  and **Copy path**. Images in replies also
   have the right-click menu. Sidebar previews are read-only, with file tabs and Markdown source/rendered modes.
   Relative paths use that session's working directory, including **No project**; saved conversations work too.
   Paths with spaces can use angle brackets (`[review](<output/review draft.pdf>)`) or URL encoding (`%20`).

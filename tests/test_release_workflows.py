@@ -87,7 +87,8 @@ def test_desktop_build_node_requirement_matches_the_toolchain_and_docs():
     for name in ("README.md", "README.zh-CN.md", "desktop/README.md"):
         source = (ROOT / name).read_text()
         assert "Node 22.12" in source
-        assert "coming soon" in source and "Linux" in source
+        assert "Windows" in source and "Linux" in source
+        assert "Native Windows: coming soon" not in source
 
 
 def test_workflows_declare_least_privilege_permissions_and_pin_third_party_actions():
@@ -116,6 +117,8 @@ def test_signing_secrets_reach_only_the_macos_build_and_publish_drops_checkout_c
     assert build
     for name in ("MAC_CSC_LINK", "MAC_CSC_KEY_PASSWORD", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"):
         assert f"runner.os == 'macOS' && secrets.{name}" in build.group(1)
+    for name in ("WIN_CSC_LINK", "WIN_CSC_KEY_PASSWORD"):
+        assert f"runner.os == 'Windows' && secrets.{name}" in build.group(1)
     assert package.index("npm ci") < package.index("secrets.MAC_CSC_LINK")
     publish = job(source, "publish")
     checkout = publish.split("- uses: actions/checkout", 1)[1].split("- ", 1)[0]
@@ -162,8 +165,10 @@ def test_packaging_uses_validated_sources_and_smoke_tests_the_native_bundle_inst
     assert "pytest" not in package and "pyflakes" not in package
     for command in ("npm_audit.py", "npm run test:build-deps", "npm run bundle:cli", "npx electron-builder"):
         assert command in package
-    bundle = (ROOT / "desktop" / "scripts" / "bundle-cli.sh").read_text()
-    assert 'FREEHAND_HOME="$(mktemp -d)" desktop/runtime/freehand/freehand --version' in bundle
+    bundle = (ROOT / "desktop" / "scripts" / "bundle-cli.js").read_text()
+    assert '["--version"]' in bundle and "FREEHAND_HOME: home" in bundle
+    assert "bundle-git.js" in bundle                      # Windows bundles Git Bash beside the CLI
+    assert "--collect-all" in bundle and "bundle_entry.py" in bundle
 
 
 def test_desktop_publishing_joins_all_platforms_and_never_lets_builders_upload():
@@ -174,6 +179,7 @@ def test_desktop_publishing_joins_all_platforms_and_never_lets_builders_upload()
     assert "npm run test:updates" in package
     assert "forceCodeSigning=true" in package and "stapler validate" in package
     assert "freehandUpdateChannel" in package and "freehandMacSigned" in package
+    assert "freehandWinSigned" in package and "WIN_SIGNED" in job(source, "publish")
     assert "options: [preview, stable]" in source and "default: preview" in source
     assert "group: desktop-release" in source and "cancel-in-progress: false" in source
     publishing = job(source, "publish")
@@ -194,6 +200,7 @@ def test_desktop_checks_use_persisted_channel_and_rosetta_architecture():
     package = json.loads((ROOT / "desktop/package.json").read_text())
     assert package["freehandUpdateChannel"] == "preview"
     assert package["freehandMacSigned"] is False
+    assert package["freehandWinSigned"] is False
     assert package["build"]["publish"][0]["channel"] == "latest"
 
 
@@ -209,7 +216,7 @@ def test_linux_desktop_release_builds_and_collects_rpm_alongside_existing_format
     source = (WORKFLOWS / "desktop-release.yml").read_text()
     packaging = job(source, "package")
     # The native Ubuntu runner is x64; the bundled CLI and Electron must have the same architecture.
-    assert "os: [macos-15, macos-15-intel, ubuntu-24.04]" in packaging
+    assert "os: [macos-15, macos-15-intel, ubuntu-24.04, windows-latest]" in packaging
     linux_deps = re.search(
         r"(?ms)^      - name: Install Linux packaging tools\n(.*?)(?=^      - )", packaging,
     )
@@ -217,8 +224,12 @@ def test_linux_desktop_release_builds_and_collects_rpm_alongside_existing_format
     assert "if: runner.os == 'Linux'" in linux_deps.group(1)
     assert "sudo apt-get install -y --no-install-recommends rpm xz-utils" in linux_deps.group(1)
     assert packaging.index("Install Linux packaging tools") < packaging.index("npm run bundle:cli")
-    for suffix in ("AppImage", "deb", "rpm"):
+    for suffix in ("AppImage", "deb", "rpm", "exe"):
         assert f"            desktop/dist/*.{suffix}\n" in packaging
+    # Windows builds run the POSIX packaging steps through bash (Git Bash on the Windows runner)
+    assert "shell: bash" in packaging
+    assert "Require Windows signing credentials" in packaging
+    assert "Verify signed Windows installer" in packaging
     # Builders retain every configured format; only the joined job can publish.
     assert "--publish always" not in source
     assert "release-updates.js publish" in job(source, "publish")

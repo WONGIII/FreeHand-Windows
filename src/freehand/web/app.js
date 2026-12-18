@@ -48,6 +48,8 @@ const ICONS = {
   prompt: "M5 7.5l4.5 4.5L5 16.5M12 17h7", columns: "M4 5h16v14H4zM12 5v14",
   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
   checkCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5",
+  winMin: "M5 12h14", winMax: "M5 5h14v14H5z", winRestore: "M5 9h10v10H5zM9 9V5h10v10h-4",
+  winClose: "M6 6l12 12M18 6L6 18",
 };
 const icon = (name) => {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -6195,7 +6197,38 @@ $("hide-side").append(icon("side"));
 $("settings").prepend(icon("gear"));
 const NEW_KEY = desktop ? `${MOD}N` : `⇧${MOD}O`;
 $("new").querySelector("kbd").textContent = NEW_KEY;
-if (desktop) document.documentElement.classList.add("desktop", desktop.platform === "darwin" ? "mac" : "other");
+// The Windows desktop window has no native caption or border: the page draws its title bar, and its window
+// buttons (minimize, maximize / restore, close) sit at the top right like the system caption's did.
+function buildWindowControls() {
+  const bar = document.createElement("div");
+  bar.className = "win-controls";
+  const add = (action, label, glyph) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "win-ctl " + action;
+    b.setAttribute("aria-label", label);
+    b.title = label;
+    b.append(icon(glyph));
+    b.addEventListener("click", () => desktop.windowControl(action));
+    bar.append(b);
+    return b;
+  };
+  add("minimize", "Minimize window", "winMin");
+  const max = add("maximize", "Maximize window", "winMax");
+  add("close", "Close window", "winClose");
+  document.body.append(bar);
+  desktop.onWindowState?.((maximized) => {
+    const label = maximized ? "Restore window" : "Maximize window";
+    max.setAttribute("aria-label", label);
+    max.title = label;
+    max.replaceChildren(icon(maximized ? "winRestore" : "winMax"));
+  });
+}
+if (desktop) {
+  document.documentElement.classList.add("desktop",
+    desktop.platform === "darwin" ? "mac" : desktop.platform === "win32" ? "win" : "other");
+  if (desktop.platform === "win32" && typeof desktop.windowControl === "function") buildWindowControls();
+}
 
 // Safari/WebKit can emit keyCode 229 with isComposing === false when confirming an IME candidate.
 const composing = (event) => Boolean(event.isComposing || event.keyCode === 229);

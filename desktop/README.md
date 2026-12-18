@@ -6,10 +6,14 @@ development checkout prefers its own `.venv` CLI, then an installed `freehand`. 
 is none) and shows its page. Sessions, settings and credentials are the ones the terminal uses (`~/.freehand`), so
 a session started in one can be continued in the other.
 
-The server outlives the app: quitting the app, or closing its window, leaves running turns running, and opening it
-again shows them where they are. It is found through `~/.freehand/web.json` (address and token, readable by your
-account only), ends by itself after ten minutes with nothing running and no window open, and is replaced by the
-next start when Freehand was updated, unless something is running in it.
+On macOS and Linux the server outlives the app: quitting the app, or closing its window, leaves running turns
+running, and opening it again shows them where they are. On Windows, closing the window hides Freehand to the
+**system tray** and keeps the app and its local service (running turns, integrated terminals) going; the tray
+icon's menu has **Open Freehand**, **New Session** and **Quit Freehand** (also File → Quit). Only quitting ends the
+app: it stops the local service first, interrupting a running turn once and ending the service's process tree if it
+does not exit, so no background process is left behind. The server is found through `~/.freehand/web.json` (address
+and token, readable by your account only), ends by itself after ten minutes with nothing running and no window
+open, and is replaced by the next start when Freehand was updated, unless something is running in it.
 
 ```
 desktop app (Electron)  ──asks──▶  freehand web --background  ──▶  http://127.0.0.1:<port>/?token=…
@@ -27,13 +31,29 @@ These actions use the shared local server API, so they also work in `freehand we
 
 ## Supported platforms
 
-Desktop builds target **macOS (Apple Silicon and Intel)** and **Linux x64**. The release workflow builds on native
-macOS runners and Ubuntu 24.04; Linux packaging produces AppImage, deb and x86_64 RPM files.
+Desktop builds target **macOS (Apple Silicon and Intel)**, **Linux x64** and **Windows x64 (Windows 10 1809 or
+later)**. The release workflow builds on native macOS runners, Ubuntu 24.04 and Windows runners; Linux packaging
+produces AppImage, deb and x86_64 RPM files, and Windows packaging produces an NSIS installer and a portable zip.
 RPM packages are intended for Fedora users; the build matrix does not test every Linux distribution.
-Linux ARM64 desktop builds are not covered by the release matrix. **Native Windows: coming soon.**
-The CLI and web interface support macOS and Linux, including Linux under WSL2; WSL2 desktop GUI builds are not a
-release target. The published 0.1.1 macOS previews are ad-hoc signed, not Developer ID signed/notarized;
-install them manually. See the update and release requirements below.
+Linux ARM64 and Windows ARM64 desktop builds are not covered by the release matrix.
+The CLI and web interface support macOS, Linux (including under WSL2) and Windows; the Windows CLI needs Git for
+Windows' bash, and the desktop installer bundles a copy of Git for Windows (bash and git). WSL2 desktop GUI builds
+are not a release target. The published macOS previews are ad-hoc signed, not Developer ID signed/notarized, and
+Windows preview installers are not Authenticode signed: install them manually when automatic updates decline.
+See the update and release requirements below.
+
+## Install on Windows
+
+Download `Freehand-VERSION-win-x64-setup.exe` from [GitHub Releases](https://github.com/microsoft/FreeHand/releases)
+and run it. The NSIS installer installs for the current user (no administrator password), lets you choose the
+folder, and creates Desktop and Start Menu shortcuts for **Freehand**. It includes the CLI, Git Bash and git, so no
+Python, Node or Git installation is needed. A portable `Freehand-VERSION-win-x64.zip` is published beside it: unpack
+it and run `Freehand.exe`; portable copies update by downloading the official installer. Uninstalling does not delete
+your sessions and credentials in `%USERPROFILE%\.freehand`.
+
+The bundled Git Bash is the shell the agent's bash tool and the integrated terminal use. Set `FREEHAND_BASH` to
+another `bash.exe` to override it, or `FREEHAND_TERMINAL_SHELL` to choose another terminal shell (for example
+`powershell.exe`).
 
 ## Install the RPM on Fedora
 
@@ -54,7 +74,9 @@ sessions and credentials in `~/.freehand`.
 
 ## Run from source
 
-Needs Node 22.12 or later and `freehand` installed (`freehand --version` works in a terminal).
+Needs Node 22.12 or later and `freehand` installed (`freehand --version` works in a terminal). On Windows the
+agent's bash tool, the integrated terminal and snapshots also need [Git for Windows](https://gitforwindows.org/)
+(or `FREEHAND_BASH` pointing at a `bash.exe`); packaged Windows builds bundle a copy.
 
 ```bash
 cd desktop
@@ -92,9 +114,10 @@ build tools on its Ubuntu x64 runner.
 npm run dist       # dmg and zip on macOS, AppImage, deb and rpm on Linux, in desktop/dist/
 ```
 
-`build/icon.png` is the logo's square icon, edge to edge, for Linux and Windows. `build/icon-mac.png` is the same
-icon at 824 of 1024 pixels with a soft shadow, the margin every macOS icon has: without it the Dock's icon looks
-larger than its neighbours. Both are generated from `src/freehand/web/favicon.svg`;
+`build/icon.png` is the logo's square icon, edge to edge, for Linux and the Windows window. `build/icon.ico` is the
+same artwork as a multi-size Windows icon (16–256 px) for the installer, taskbar and shortcuts. `build/icon-mac.png`
+is the same icon at 824 of 1024 pixels with a soft shadow, the margin every macOS icon has: without it the Dock's
+icon looks larger than its neighbours. All three are generated from `src/freehand/web/favicon.svg`;
 regenerate them from the repository root with `uv run --no-project desktop/scripts/render-icons.py`.
 
 For signed distribution, supply your Developer ID and notarization credentials and run the explicit release
@@ -112,10 +135,17 @@ merely building an installer does not establish a working public update feed.
   (`⌘K`, the same switcher as the page); Settings… (`⌘,`) is in the app menu on macOS and in File elsewhere.
 - `attention()`: called when a turn ends while the window is not in front; the Dock icon gets a dot (the taskbar
   entry flashes on Windows and Linux) until the window is looked at again.
+- `windowControl(action)` and `onWindowState(listener)`: Windows only. The window is frameless (no native caption or
+  border); the page draws minimize, maximize/restore and close at the top right and hears whether the window is
+  maximized. `frame: false` keeps `thickFrame` (shadow, snap and edge resizing) and `roundedCorners` (Windows 11's
+  rounded corners).
 
-On macOS the window has no title bar: its buttons sit over the sidebar and the top edge of the page drags the
-window. The window's size and place are remembered. Links open in the default browser; the window never navigates
-away from the local page.
+On macOS and Windows the window has no native title bar: on macOS the window's buttons sit over the sidebar and the
+top edge of the page drags the window; on Windows the top strip and header drag it and the page's own window buttons
+sit in the header row. On Windows the system tray icon shows while the app runs; closing the window hides it there
+and keeps the service running, and **Quit Freehand** in the tray menu exits the app and stops the service. The
+window's size and place are remembered. Links open in the default browser; the window never navigates away from the
+local page.
 
 ## Self-contained workbench builds
 
@@ -130,9 +160,14 @@ npm run app                 # bundle CLI, then unpacked Electron app
 npm run dist                # bundle CLI, then installers
 ```
 
-`bundle:cli` uses PyInstaller and collects only package code/resources, never a user's home or credentials.
-`npm run app` supplies development-only signing flags via `scripts/dev-app.js`. `npm run dist` does not use them:
-release installers keep hardened runtime and notarization enabled. Do not distribute a development build as a release.
+`bundle:cli` runs `scripts/bundle-cli.js`: PyInstaller collects only package code/resources, never a user's home or
+credentials, and verifies the frozen `--version` with a temporary `FREEHAND_HOME`. On Windows it then runs
+`scripts/bundle-git.js`, which downloads Git for Windows' `PortableGit` (pinned version and SHA-256; set
+`FREEHAND_GIT_ARCHIVE` to use a local copy of the same archive), prunes editors, Perl, GnuPG, docs and GUI helpers,
+places the result at `desktop/runtime/freehand/git` (packaged as `resources/freehand/git`) and checks that bash and
+`git init`/`commit`/`status` work. `npm run app` supplies development-only signing flags via `scripts/dev-app.js`.
+`npm run dist` does not use them: release installers keep hardened runtime and notarization enabled, and Windows
+builds use Authenticode when a certificate is provided. Do not distribute a development build as a release.
 
 ### Release and update channels
 
@@ -172,6 +207,11 @@ startup; development windows do not check.
   Missing/unsupported packages link to the release page, never a package for another architecture.
 - Installed Linux x64 AppImage/deb builds use their matching native updater. Unpacked builds use manual downloads.
 - RPM builds offer the matching RPM download for manual installation with dnf; they do not switch package formats.
+- Installed Windows x64 NSIS builds (marked by `resources/package-type` = `nsis`, written by the installer) use
+  electron-updater against `latest.yml`. Preview builds install in place even when unsigned; stable builds require
+  `freehandWinSigned: true` in `latest.yml`, produced only from Authenticode-signed builds (`WIN_CSC_LINK` and
+  `WIN_CSC_KEY_PASSWORD` secrets). Portable zip and unpacked copies offer the official setup installer as a manual
+  download instead.
 - Downloading and restarting each require a separate confirmation. **Later** keeps the downloaded update ready for
   another check during the current app session, without another download. Across app restarts, electron-updater's
   cache is reused and verified after checking the feed again; the app never silently installs a cached update.

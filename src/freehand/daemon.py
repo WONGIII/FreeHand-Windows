@@ -31,6 +31,26 @@ def state_path() -> Path:
     return auth.home() / "web.json"
 
 
+def _detached() -> dict[str, Any]:
+    """How the background server is started so it outlives the app: no shared console, a process group of its own."""
+    if os.name == "nt":
+        return {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+                | subprocess.CREATE_NO_WINDOW}
+    return {"start_new_session": True}
+
+
+def _replace(tmp: Path, path: Path) -> None:
+    """os.replace, retried briefly on Windows where a reader holding web.json open makes the swap fail."""
+    for attempt in range(20):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == 19:
+                raise
+            time.sleep(0.05)
+
+
 def build_id() -> str:
     """What this installation's code is: changes with any file of the package, unlike the version number."""
     if os.environ.get("FREEHAND_WEB_BUILD"):          # for tests: two builds without two installations
@@ -110,7 +130,7 @@ def ensure(cwd: Path) -> dict[str, Any]:
         command = ([sys.executable, "web", "--daemon"] if getattr(sys, "frozen", False)
                    else pylaunch.module_command("freehand", "web", "--daemon"))
         subprocess.Popen(command, cwd=str(cwd), stdin=subprocess.DEVNULL, env=pylaunch.child_env(),
-                         stdout=log, stderr=log, start_new_session=True)   # its own session: it outlives the app
+                         stdout=log, stderr=log, **_detached())   # its own session: it outlives the app
     end = time.time() + START_TIMEOUT_S
     while time.time() < end:
         state = read_state()
@@ -143,8 +163,9 @@ def serve(cwd: Path) -> int:
         f.write(json.dumps(state))
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, path)
-    os.chmod(path, 0o600)
+    _replace(tmp, path)
+    if os.name != "nt":                      # Windows keeps the user profile's ACL; mode bits carry no meaning there
+        os.chmod(path, 0o600)
 
     def watch() -> None:
         while True:
@@ -155,7 +176,10 @@ def serve(cwd: Path) -> int:
     threading.Thread(target=watch, name="freehand-idle", daemon=True).start()
     hub.on_shutdown = lambda: threading.Thread(target=httpd.shutdown, daemon=True).start()
     import signal
-    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown, daemon=True).start())
+    try:
+        signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown, daemon=True).start())
+    except (ValueError, OSError, AttributeError):  # no SIGTERM handler here: /api/shutdown and idle exit remain
+        pass
     try:
         httpd.serve_forever()
     finally:

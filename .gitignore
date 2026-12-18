@@ -17,3 +17,6 @@ node_modules/
 # Self-contained desktop CLI build output
 /desktop/runtime/
 /desktop/.pyinstaller/
+
+# Bundled Git for Windows download cache (desktop/scripts/bundle-git.js)
+/desktop/.cache/

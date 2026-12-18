@@ -14,6 +14,9 @@ import pytest
 from fakes import FakeResponses, call, say
 from freehand import session
 
+pytestmark = pytest.mark.skipif(sys.platform == "win32",
+                                reason="ACP needs POSIX select on pipes, SIGTERM and AF_UNIX for session MCP")
+
 
 class Peer:
     def __init__(self):
@@ -180,6 +183,8 @@ def test_cancel_running_command_and_continue(peers, tmp_path):
         srv.close()
 
 
+@pytest.mark.skipif(not hasattr(__import__("socket"), "AF_UNIX"),
+                    reason="ACP session MCP needs Unix-domain sockets (not available in Windows Python)")
 def test_session_mcp_stdio_is_real_private_and_literal(peers, tmp_path, monkeypatch):
     import shlex
     from test_mcp import STDIO_SERVER
@@ -347,6 +352,8 @@ def test_eof_during_a_command_stops_it(peers, tmp_path):
         srv.close()
 
 
+@pytest.mark.skipif(not hasattr(__import__("socket"), "AF_UNIX"),
+                    reason="ACP session MCP needs Unix-domain sockets (not available in Windows Python)")
 def test_two_prompts_run_concurrently_with_distinct_cwds_and_mcp(peers, tmp_path):
     from test_acp_mcp import http_server
     barrier = threading.Barrier(2)
