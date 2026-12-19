@@ -30,6 +30,14 @@ def test_gpt_6_1_sol_bills_reads_writes_and_plain_input_separately(tmp_path):
     assert m["cache_write_tokens"] == 15_000
 
 
+def test_gpt_6_3_astra_has_the_same_prices_as_6_2_astra(tmp_path):
+    mod = load_runtime(tmp_path / "s")
+    assert mod.PRICING["gpt-6.3-astra"] == mod.PRICING["gpt-6.2-astra"]
+    m = charge(tmp_path, "gpt-6.3-astra", usage(100_000, cached=80_000, out=2_000))
+    assert m["cost_usd"] == pytest.approx(20_000 * 8e-6 + 80_000 * 0.4e-6 + 2_000 * 40e-6)
+    assert m["cost_known"] is True
+
+
 def test_requests_above_272k_input_use_the_long_context_rates(tmp_path):
     m = charge(tmp_path, "gpt-6-astra", usage(300_000, cached=200_000, out=1_000))
     assert m["cost_usd"] == pytest.approx(100_000 * 20e-6 + 200_000 * 2e-6 + 1_000 * 75e-6)

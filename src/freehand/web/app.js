@@ -87,7 +87,7 @@ const activityGlyph = () => {
 const desktop = window.freehandDesktop || null;
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 const view = {
-  cwd: undefined, overview: null, session: null, state: null, stream: null, text: null, tool: null,
+  cwd: undefined, overview: null, session: null, state: null, stream: null, text: null, think: null, tool: null,
   group: null, working: null, pendingRender: false, paced: new Set(), waiting: [], images: [], turnStart: 0,
   label: "", workDescription: "", filter: "",
   editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
@@ -851,6 +851,7 @@ function paceFrame(now) {
 }
 
 function closeBlocks(now = false) {
+  settleThought();
   if (view.text) {
     view.text.node.dataset.raw = view.text.raw;       // its copy button has it all while the rest flows in
     closePaced(view.text, now);
@@ -968,7 +969,7 @@ function foldRun(nodes, took, live = false) {
   const answer = lastOf(".say:not(.think)");
   const inside = live ? all.filter((n) => n.matches(WORK))
     : work < 0 ? [] : all.slice(0, answer > work ? answer : work + 1)
-      .filter((n) => !n.matches(".note:not(.viewed):not(.logline)"));
+      .filter((n) => !n.matches(".note:not(.viewed):not(.logline), .think"));
   if (!live && !inside.length) { box?.remove(); return; }   // a reply and nothing else
   if (!box) {
     box = el("details", "turn");
@@ -1067,6 +1068,7 @@ function rollbackCall() {
   // Nodes may already be closed and moved into a folded turn; retain their identities until the call succeeds.
   for (const node of view.callNodes || []) { clearTimeout(node._renderTimer); node.remove(); }
   view.callNodes = new Set();
+  if (view.think) { view.think.node.remove(); view.think = null; }
   if (view.text) view.text.node.remove();
   view.text = null;
 }
@@ -1654,6 +1656,40 @@ function fillSay(node, text) {
 }
 const sayNode = (text, cls = "say") => fillSay(el("div", cls), text);
 
+// Reasoning summaries: collapsed by default, one line showing the latest thought while it streams.
+const thoughtLine = (raw) => {
+  const lines = String(raw || "").split(/\r?\n/).map((line) =>
+    line.replace(/^[#>\s*-]+/, "").replace(/\*\*|__|`/g, "").trim()).filter(Boolean);
+  return lines[lines.length - 1] || "";
+};
+function updateThought(state, raw, live) {
+  state.raw = raw;
+  state.live = Boolean(live);
+  state.label.textContent = thoughtLine(raw)
+    || (document.documentElement.lang === "zh-CN" ? "思考中…" : "Thinking…");
+  state.label.classList.toggle("shimmer", Boolean(live));
+  state.text.textContent = raw;
+  state.node.classList.toggle("live", Boolean(live));
+}
+function thoughtNode(raw = "", live = false) {
+  const node = el("details", "think");
+  const head = el("summary");
+  const label = el("span", "think-label");
+  head.append(label);
+  const body = el("div", "think-body");
+  const text = el("div", "think-text");
+  body.append(text);
+  node.append(head, body);
+  const state = { node, label, body, text, raw: "", live: false };
+  updateThought(state, raw, live);
+  return state;
+}
+function settleThought() {
+  if (!view.think) return;
+  updateThought(view.think, view.think.raw, false);
+  view.think = null;
+}
+
 function clockTime(ms) {
   const d = new Date(ms);
   const options = { hour: "2-digit", minute: "2-digit" };
@@ -1938,6 +1974,7 @@ function showEvent(ev) {
       working("thinking");
       break;
     case "text":
+      settleThought();
       if (!view.text) {
         endGroup();
         const node = add(el("div", "say"));
@@ -1953,16 +1990,33 @@ function showEvent(ev) {
       endGroup();
       add(sayNode(ev.text, ev.cut ? "say cut" : "say"));
       break;
-    case "reasoning":
-    case "thought":
-      // Work is described by tool titles; keep reasoning in session data, not in the conversation UI.
+    case "reasoning": {
+      if (view.replaying) break;
+      if (!view.think) {
+        const thought = thoughtNode("", true);
+        view.think = thought;
+        add(thought.node);
+        view.callNodes?.add(thought.node);
+        freshly(thought.node);
+      }
+      updateThought(view.think, view.think.raw + String(ev.delta || ""), true);
+      if (nearBottom()) toBottom(); else syncLatest();
       break;
+    }
+    case "thought": {
+      settleThought();
+      const raw = String(ev.text || "");
+      if (!raw.trim()) break;
+      add(thoughtNode(raw, false).node);
+      break;
+    }
     case "usage":
       if (ev.state) setState(ev.state); else drawUsage();
       break;
     case "block_end":
       // Providers can split one reply across text items, even inside a Markdown fence.
       // Finish the pacing, but let the next text item resume the same Markdown source and node.
+      settleThought();
       if (view.text) {
         view.text.node.dataset.raw = view.text.raw;
         closePaced(view.text);
@@ -2181,7 +2235,8 @@ function withLinks(node, text) {
 
 function replay(history, busy, root) {
   Object.assign(view, { replayRoot: root, replaying: true, retry: null, callNodes: new Set(), text: null,
-    tool: null, group: null, editing: null, workDescription: "", paced: new Set(), userMessages: new Set(),
+    think: null, tool: null, group: null, editing: null, workDescription: "", paced: new Set(),
+    userMessages: new Set(),
     sent: [], asked: null, clock: 0 });
   const last = history.at(-1);
   const running = busy && last?.type === "tool" && !last.done;   // opened mid-turn: this command is still going
@@ -3820,7 +3875,7 @@ function clearSession(loading = false) {
   stopListening();
   clearTimeout(view.retryTimer);
   Object.assign(view, { retry: null, callNodes: new Set(), session: null, stream: null,
-    text: null, tool: null, group: null, waiting: [],
+    text: null, think: null, tool: null, group: null, waiting: [],
                        userMessages: new Set(), sent: [], workDescription: "" });
   bringDraft();
   setWorking(false);
