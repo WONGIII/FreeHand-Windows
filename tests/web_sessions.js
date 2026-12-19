@@ -12,7 +12,7 @@ function browser(render = false) {
   let visible = [], hash = "";
   const input = { value: "", focus() {} };
   const classList = { add() {}, remove() {}, toggle() {} };   // the page marks what just arrived, for the motion
-  const node = { focus() {}, classList };
+  const node = { focus() {}, classList, setAttribute() {} };
   const context = vm.createContext({
     view, input, console, setTimeout, clearTimeout, window: {freehandAuthHeaders: () => ({})},
     authURL: (path) => `${path}?ticket=test-ticket`, scheduleAssetTicket() {},

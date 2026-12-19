@@ -3,6 +3,8 @@
   const zh = {
     "Saved connections": "已保存的连接", "Connection name": "连接名称", "Service preset": "服务预设",
     "Context window": "上下文窗口", "Output token limit": "输出 Token 上限",
+    "Total tokens": "总 Token", "Input": "输入", "Output": "输出", "Cached read": "缓存读取",
+    "Average cache hit rate": "平均缓存命中率", "Generation speed": "生成速度",
     "Override model ID": "覆盖模型 ID", "Override reasoning_effort": "覆盖推理强度",
     "Override context_window": "覆盖上下文窗口", "Override max_output_tokens": "覆盖输出 Token 上限",
     "Override request_extra": "覆盖请求参数", "Custom compatible service": "自定义兼容服务",

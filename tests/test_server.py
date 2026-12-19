@@ -139,6 +139,34 @@ def test_a_session_is_created_run_and_read_back_through_the_api(tmp_path, client
     assert records[0]["text"] == "make a file" and records[0]["items"] == 0      # what Esc Esc goes back to
 
 
+def test_session_state_and_events_report_usage_totals_and_output_speed(tmp_path, client):
+    def slow(body):
+        time.sleep(0.01)
+        return [say("done")]
+
+    srv = FakeResponses([[call("bash", 1, command="echo hi")], slow])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(tmp_path, True)
+        status, made = client.request("/api/sessions", {})
+        assert status == 200
+        sid, seen = made["id"], []
+        client.events(sid, seen)
+        assert client.request(f"/api/sessions/{sid}/message", {"text": "go"})[0] == 200
+        wait_until(lambda: any(e["type"] == "idle" for e in seen), what="the turn to end")
+    finally:
+        srv.close()
+    updates = [e["state"] for e in seen if e["type"] == "usage"]
+    assert len(updates) == 2
+    assert updates[-1]["context_tokens"] == 1001
+    assert updates[-1]["usage"] == {"input_tokens": 2001, "output_tokens": 100, "cached_tokens": 1800,
+                                    "cache_write_tokens": 0, "total_tokens": 2101}
+    assert updates[-1]["tokens_per_s"] > 0
+    status, data = client.request(f"/api/sessions/{sid}")
+    assert status == 200
+    assert data["state"]["usage"] == updates[-1]["usage"] and data["state"]["tokens_per_s"] > 0
+
+
 def test_a_long_first_message_names_its_session_up_to_a_word_with_an_ellipsis():
     # the name a session has until it gets one of its own: cut mid-word ("...find out why and fi"), it reads as a fault
     long = "The currency conversion gives wrong numbers for EUR. Can you find out why and fix it for every currency?"

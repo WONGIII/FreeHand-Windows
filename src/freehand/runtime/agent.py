@@ -732,7 +732,8 @@ class Agent:
             "turn": 0, "t0": now(), "status": "running", "finish_summary": None, "model_calls": 0,
             "input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0,
             "cost_usd": 0.0,
-            "last_context_tokens": 0, "model_latency_s": 0.0, "throttle_waits": 0, "throttle_wait_s": 0.0,
+            "last_context_tokens": 0, "last_tokens_per_s": 0.0, "model_latency_s": 0.0,
+            "throttle_waits": 0, "throttle_wait_s": 0.0,
             "tool_calls": 0, "bash_calls": 0, "patches": 0, "images": 0,
             "restarts": 0, "crashes": 0, "transcript_edits": 0, "config_reloads": 0, "prompt_reloads": 0,
             "src_hash": "", "transcript_sha": "", "version": VERSION, "cost_known": True,
@@ -754,6 +755,8 @@ class Agent:
         self.trace = _trace.Trace(_trace.trace_dir(root))   # what each call sent and got back; out of the model's view
         self._req: int | None = None                    # the request being sent in this attempt (trace number)
         self._summary = ""                              # the reasoning summary part being streamed
+        self._stream_first_at: float | None = None      # first and last streamed token, for tokens/s
+        self._stream_last_at: float | None = None
         self._compacting = False
         self._summary_request: Any = None
         self.request_ends: list[int] = []               # message counts of the last requests (Claude cache points)
@@ -882,6 +885,13 @@ class Agent:
         self._check_cancel()
         if self._compacting:
             return
+        if kind in ("response.output_text.delta", "response.reasoning_summary_text.delta"):
+            delta = data.get("delta")
+            if isinstance(delta, str) and delta:
+                at = now()
+                if self._stream_first_at is None:
+                    self._stream_first_at = at
+                self._stream_last_at = at
         if kind == "response.reasoning_summary_text.delta":
             self._summary += str(data.get("delta") or "")
         elif kind == "response.reasoning_summary_part.done" and self._summary:
@@ -1152,6 +1162,7 @@ class Agent:
     def _send_once(self, token: str | None, kind: str) -> dict[str, Any]:
         t1 = now()
         self._req, self._summary = None, ""
+        self._stream_first_at = self._stream_last_at = None
         self._pending_summaries = []
         self._response_started = False
         self._last_transport = "http"
@@ -1163,6 +1174,8 @@ class Agent:
                           error=str(getattr(exc, "body", None) or exc))
             raise
         out["_latency_s"] = now() - t1
+        first, last = self._stream_first_at, self._stream_last_at
+        out["_decode_s"] = max(0.0, last - first) if first is not None and last is not None else 0.0
         self._outcome(True, latency_s=round(out["_latency_s"], 3), status=out.get("status"),
                       output=out.get("output"), usage=out.get("usage"),
                       **{k: out[k] for k in ("incomplete_details", "refusal", "stop_reason") if out.get(k)})
@@ -1416,6 +1429,11 @@ class Agent:
         m["last_context_tokens"] = context if type(context) is int and context > 0 else inp
         self.context_est = None
         m["model_latency_s"] = round(m["model_latency_s"] + float(resp.get("_latency_s") or 0), 1)
+        if out:
+            decode_s = float(resp.get("_decode_s") or 0.0)
+            span = decode_s if decode_s >= 0.05 else float(resp.get("_latency_s") or 0.0)
+            if span > 0:
+                m["last_tokens_per_s"] = round(out / span, 1)
         self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,
                      **({"purpose": "compaction"} if self._compacting else {}),
                      status=resp.get("status"), input_tokens=inp, cached_tokens=cached,
@@ -1901,6 +1919,7 @@ class Agent:
             if resp.get("_steered"):
                 self.steered(list(resp["_steered"]))
             self.account(resp)
+            self.observe("usage")
             overflow_compacted = False
             if checkpoint is not None:
                 self.meta["compaction_usage"] = {**checkpoint, "tokens": m["last_context_tokens"]}

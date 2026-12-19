@@ -93,7 +93,7 @@ const view = {
   editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
   userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], projectsShown: 0,
   busyIds: null, changes: null, retry: null, retryTimer: null, callNodes: new Set(), assetTicket: "",
-  assetTimer: null,
+  assetTimer: null, speed: null, speedReported: 0,
 };
 // What only this browser needs to remember (which projects are folded): gone in a private window, and that is fine.
 const recall = (key, fallback) => {
@@ -380,6 +380,9 @@ async function copy(text, said = "copied", button = null) {
 
 const tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 1e5 ? 0 : 1)}K`
   : String(n || 0);
+const chineseTokens = (n) => n >= 1e8 ? `${(n / 1e8).toFixed(1).replace(/\.0$/, "")}亿`
+  : n >= 1e4 ? `${(n / 1e4).toFixed(1).replace(/\.0$/, "")}万` : String(Math.round(n || 0));
+const tokenAmount = (n) => document.documentElement.lang === "zh-CN" ? chineseTokens(n) : tokens(n);
 const short = (path) => path === null ? "No project" : view.overview && path.startsWith(view.overview.home)
   ? "~" + path.slice(view.overview.home.length) : path;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -1157,6 +1160,7 @@ function tick() {
     title.classList.toggle("model-status", Boolean(liveDescription() && !view.state?.stopping));
     title.textContent = liveLabel();
   }
+  drawSpeed();
   const boxes = log.querySelectorAll(".turn.live > summary > .took");
   const took = boxes[boxes.length - 1];
   if (took && view.turnStart) took.textContent = duration((Date.now() - view.turnStart) / 1000);
@@ -1700,6 +1704,120 @@ const FOLDS_LIVE = new Set(["model_call", "tool_start", "tool_end", "context_edi
 const CALL_THROUGH = new Set(["reasoning", "text", "tool_start", "assistant", "context_edit", "turn_end", "interrupt",
   "retry_end", "transport_fallback"]);
 
+// ---- composer usage: context window, session token totals and generation speed ----
+function usageData() {
+  const st = view.state || {}, usage = st.usage || {};
+  const input = Number(usage.input_tokens) || 0, output = Number(usage.output_tokens) || 0;
+  const cached = Number(usage.cached_tokens) || 0;
+  const total = Number(usage.total_tokens) || input + output;
+  const used = Number(st.context_tokens) || 0, window = Number(st.context_window) || 0;
+  return { input, output, cached, total, used, window, share: window > 0 ? Math.min(1, used / window) : null };
+}
+const pctText = (share) => `${(share * 100).toFixed(1)}%`;
+function estimateTokens(text) {
+  let ascii = 0, other = 0;
+  for (const ch of String(text || "")) { if (ch.codePointAt(0) < 128) ascii += 1; else other += 1; }
+  return ascii / 4 + other;
+}
+function feedSpeed(delta) {
+  if (!delta) return;
+  const now = Date.now();
+  const speed = view.speed || (view.speed = { since: now, tokens: 0, at: now });
+  speed.tokens += estimateTokens(delta);
+  speed.at = now;
+  drawSpeed();
+}
+function liveSpeed() {
+  const speed = view.speed;
+  if (!speed || !(speed.tokens > 0) || Date.now() - speed.at > 5000) return 0;
+  return speed.tokens / Math.max((Date.now() - speed.since) / 1000, 0.05);
+}
+function drawSpeed() {
+  const node = $("speed");
+  const busy = Boolean(view.state && view.state.busy);
+  const rate = busy ? (liveSpeed() || Number(view.speedReported) || 0) : 0;
+  if (!busy || !(rate > 0)) {
+    if (!node.hidden) { node.hidden = true; node.textContent = ""; }
+    return;
+  }
+  node.hidden = false;
+  node.textContent = `${rate.toFixed(1)} tok/s`;
+  node.title = "Generation speed";
+  node.setAttribute("aria-label", "Generation speed");
+}
+function fillUsagePop(pop) {
+  const data = usageData();
+  const head = el("div", "usage-head");
+  head.append(el("span", "usage-title", "Context window"));
+  head.append(el("span", "usage-figure", data.window > 0
+    ? `${tokenAmount(data.used)} / ${tokenAmount(data.window)} (${pctText(data.share)})`
+    : tokenAmount(data.used)));
+  const bar = el("div", "usage-bar");
+  bar.setAttribute("role", "progressbar");
+  bar.setAttribute("aria-label", "Context window");
+  bar.setAttribute("aria-valuemin", "0");
+  bar.setAttribute("aria-valuemax", "100");
+  bar.setAttribute("aria-valuenow", data.share === null ? "0" : String(+(data.share * 100).toFixed(1)));
+  if (data.window > 0) {
+    const fill = el("i");
+    fill.style.width = `${(data.share * 100).toFixed(1)}%`;
+    bar.append(fill);
+  } else bar.hidden = true;
+  const rows = el("div", "usage-rows");
+  const row = (label, value) => {
+    const line = el("div", "usage-row");
+    line.append(el("span", "", label), el("b", "", value));
+    return line;
+  };
+  rows.append(row("Total tokens", tokenAmount(data.total)), row("Input", tokenAmount(data.input)),
+              row("Output", tokenAmount(data.output)), row("Cached read", tokenAmount(data.cached)));
+  pop.replaceChildren(head, bar, rows, el("hr"),
+    row("Average cache hit rate", data.input > 0 ? `${(100 * data.cached / data.input).toFixed(1)}%` : "—"));
+}
+function drawUsageChip() {
+  const btn = $("usage"), st = view.state, data = usageData();
+  const show = Boolean(st && (data.window > 0 || data.used > 0 || data.total > 0));
+  if (!show) {
+    btn.hidden = true;
+    if (document.querySelector(".pop.usage-pop")) closeMenus();
+    return;
+  }
+  btn.hidden = false;
+  const share = data.share;
+  btn.style.setProperty("--usage-pct", String(share === null ? 0 : share * 100));
+  const tone = share !== null && share >= 0.95 ? "var(--red)" : share !== null && share >= 0.85 ? "var(--amber)"
+    : "var(--accent)";
+  btn.style.setProperty("--usage-color", tone);
+  btn.replaceChildren(el("span", "usage-meter"),
+    el("span", "usage-pct", share === null ? tokenAmount(data.used) : pctText(share)));
+}
+function drawUsage() {
+  drawUsageChip();
+  drawSpeed();
+  const pop = document.querySelector(".pop.usage-pop");
+  if (pop) fillUsagePop(pop);
+}
+function toggleUsage() {
+  const anchor = $("usage");
+  if (toggleMenuClosed(anchor)) return;
+  closeMenus();
+  view.menuFrom = anchor;
+  anchor.setAttribute("aria-expanded", "true");
+  const pop = el("div", "pop usage-pop");
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", "Context window");
+  pop.tabIndex = -1;
+  document.body.append(pop);
+  fillUsagePop(pop);
+  const box = anchor.getBoundingClientRect();
+  const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
+  const below = box.bottom + 6 + pop.offsetHeight < innerHeight;
+  pop.style.left = `${left}px`;
+  pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
+  growFrom(pop, box, left, below);
+  watchMenu(pop, anchor);
+}
+
 function show(ev) {
   if (ev.type === "user") {
     // History and a live echo can name the same message; identical text in another turn is still a new one.
@@ -1756,6 +1874,7 @@ function showEvent(ev) {
       if (!view.replaying) removeWaiting(ev);
       if (view.sentPics && !ev.queued && !ev.pics) { ev = { ...ev, pics: view.sentPics }; view.sentPics = null; }
       if (!ev.queued) {
+        if (!view.replaying) { view.speed = null; view.speedReported = 0; drawSpeed(); }
         foldTurn(before);
         view.workDescription = "";
       }
@@ -1833,6 +1952,8 @@ function showEvent(ev) {
     case "model_call":
       view.callNodes = new Set();
       view.retry = null;
+      view.speed = null;
+      drawSpeed();
       drawRetry();
       // the message is on disk by now (the request is being made), so the sidebar can list and order it
       if (view.relist) { view.relist = false; loadOverview().catch(() => {}); }
@@ -1848,6 +1969,7 @@ function showEvent(ev) {
         if (!view.replaying) freshly(node);           // it comes in softly, then grows as it is written
       }
       feed(view.text, ev.delta);
+      feedSpeed(ev.delta);
       working("writing");
       break;
     case "assistant":
@@ -1858,6 +1980,14 @@ function showEvent(ev) {
     case "reasoning":
     case "thought":
       // Work is described by tool titles; keep reasoning in session data, not in the conversation UI.
+      feedSpeed(ev.delta);
+      break;
+    case "usage":
+      view.speed = null;
+      if (ev.state) {
+        view.speedReported = Number(ev.state.tokens_per_s) || 0;
+        setState(ev.state);
+      } else drawUsage();
       break;
     case "block_end":
       // Providers can split one reply across text items, even inside a Markdown fence.
@@ -2770,6 +2900,7 @@ function setState(state) {
   $("crumb").textContent = state ? (state.project === null ? "No project" : baseName(state.project || state.cwd)) : "";
   $("crumb").title = state?.cwd || "";
   drawModel();
+  drawUsage();
   $("more").disabled = !state;
   if (state) $("new").removeAttribute("aria-current"); else $("new").setAttribute("aria-current", "page");
   if (!state) { setChanges(null); hint(); return; }
@@ -3718,7 +3849,7 @@ function clearSession(loading = false) {
   stopListening();
   clearTimeout(view.retryTimer);
   Object.assign(view, { retry: null, callNodes: new Set(), session: null, stream: null,
-    text: null, tool: null, group: null, waiting: [],
+    text: null, tool: null, group: null, waiting: [], speed: null, speedReported: 0,
                        userMessages: new Set(), sent: [], workDescription: "" });
   bringDraft();
   setWorking(false);
@@ -3772,6 +3903,8 @@ async function openSession(id, carry = false) {
   keep("freehand.lastSession", id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
   setState(null);
+  view.speed = null;
+  view.speedReported = Number(data.state?.tokens_per_s) || 0;
   drawHistory(data.history, atWork(data.state), data.older, data.previews);
   setState(data.state);
   window.freehandSuggestions?.resume();
@@ -4473,6 +4606,8 @@ async function send(mode = "steer") {
       }
     } else {
       view.turnStart = Date.now();
+      view.speed = null;
+      view.speedReported = 0;
       // The event stream can finish a fast turn before its HTTP acknowledgement reaches this window.
       if (view.state === sentState) setState({ ...view.state, busy: true, stopping: false });
       loadOverview().catch(() => {});                 // on the sidebar's list from its first message
@@ -6384,6 +6519,7 @@ $("service").addEventListener("click", () => openSettings("usage"));
 for (const kind of ["mouseenter", "focus"]) {
   $("service").addEventListener(kind, () => drawService(serviceLimits.name || "", true));
 }
+$("usage").addEventListener("click", () => toggleUsage());
 $("model").addEventListener("click", () => pickModelAndEffort());
 $("drawer-close").addEventListener("click", closeDrawer);
 $("latest").addEventListener("click", () => {

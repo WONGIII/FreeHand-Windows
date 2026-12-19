@@ -415,6 +415,12 @@ class Controller:
                 "account": self.account(), "service": ui.service_text(cfg, str(m.get("auth") or "")),
                 "context_tokens": m.get("last_context_tokens") or 0, "context_window": cfg.get("context_window"),
                 "context_share": ui.context_share(self.agent), "cost": ui.cost_text(self.agent, long=False),
+                "usage": {"input_tokens": int(m.get("input_tokens") or 0),
+                          "output_tokens": int(m.get("output_tokens") or 0),
+                          "cached_tokens": int(m.get("cached_tokens") or 0),
+                          "cache_write_tokens": int(m.get("cache_write_tokens") or 0),
+                          "total_tokens": int(m.get("input_tokens") or 0) + int(m.get("output_tokens") or 0)},
+                "tokens_per_s": float(m.get("last_tokens_per_s") or 0),
                 "model_calls": m.get("model_calls", 0),
                 "since": self.asked_at if self.busy else self.elsewhere_since if self.elsewhere else None,
                 "steer": bool(hasattr(self.agent.provider, "steerable") and self.agent.provider.steerable(self.agent)),
@@ -526,6 +532,8 @@ class Controller:
         if kind == "model_call":
             self._said, self._said_at = "", len(self.agent.items)
             self.emit({"type": "model_call", "turn": data.get("turn")})
+        elif kind == "usage":
+            self.emit({"type": "usage", "state": self.state()})
         elif kind == "stream":
             if self.retry:
                 self.emit({"type": "retry_end"})
