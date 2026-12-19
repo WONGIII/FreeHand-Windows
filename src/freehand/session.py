@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Iterator
 
-from freehand import modelmetadata
+from freehand import modelmetadata, safepath
 from freehand.runtime import atomicio, auth, filelock, imagefiles, providers
 from freehand.runtime import shell as _shell
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
@@ -743,26 +743,52 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     return new
 
 
-def trash(d: Path) -> Path:
-    """Take a session out of every list by moving it to trash/ under Freehand's home (as the web's delete does):
-    not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
+class _HeldLock:
+    """A held session lock. Releasing drops the handle, needed on Windows before its folder moves or goes."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+
+    def release(self) -> None:
+        if self._stream is not None:
+            filelock.unlock(self._stream)
+            self._stream.close()
+            self._stream = None
+
+
+@contextlib.contextmanager
+def locked(d: Path) -> Iterator[_HeldLock]:
+    """Keep a session idle until its directory has moved or been removed."""
     # Taken even when no turn has made the lock file yet (a branch that never ran), and held until the folder has
     # moved: a turn starting meanwhile in another Freehand is refused instead of writing into it.
-    (d / ".state").mkdir(exist_ok=True)
-    with open(d / ".state" / "session.lock", "a+") as f:
+    # A session that never ran has no lock yet. Create it only inside the managed session folder.
+    lock = safepath.check_within(sessions_dir(), d / ".state" / "session.lock")
+    lock.parent.mkdir(exist_ok=True)
+    with open(lock, "a+") as f:
         if not filelock.try_lock(f):
             raise RuntimeError("the model is working in that session in another Freehand; stop it there "
                                "first")
-        if os.name == "nt":
-            # Windows cannot rename a folder while a file inside it is open, even for locking: let go first. A turn
-            # that starts in this instant makes the rename fail instead of writing into a folder being moved.
-            f.close()
-            try:
-                return _move_to_trash(d)
-            except PermissionError:
-                raise RuntimeError("the model is working in that session in another Freehand; stop it there "
-                                   "first") from None
-        return _move_to_trash(d)
+        held = _HeldLock(f)
+        try:
+            yield held
+        finally:
+            held.release()
+
+
+def trash(d: Path) -> Path:
+    """Take a session out of every list by moving it to trash/ under Freehand's home (as the web's delete does):
+    not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
+    with locked(d) as held:
+        if os.name != "nt":
+            return _move_to_trash(d)
+        # Windows cannot rename a folder while a file inside it is open, even for locking: let go first. A turn
+        # that starts in this instant makes the rename fail instead of writing into a folder being moved.
+        held.release()
+        try:
+            return _move_to_trash(d)
+        except PermissionError:
+            raise RuntimeError("the model is working in that session in another Freehand; stop it there "
+                               "first") from None
 
 
 def _move_to_trash(d: Path) -> Path:
