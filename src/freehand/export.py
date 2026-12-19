@@ -153,7 +153,10 @@ def _timeline(d: Path, events: Iterable[dict[str, Any]]) -> Iterator[dict[str, A
         elif kind == "interrupt":
             yield {"kind": "interrupt", "ts": ev.get("ts")}
         elif kind == "reasoning":
-            yield {"kind": "reasoning", "text": str(ev.get("text", "")), "ts": ev.get("ts")}
+            entry = {"kind": "reasoning", "text": str(ev.get("text", "")), "ts": ev.get("ts")}
+            if isinstance(ev.get("duration_s"), (int, float)):
+                entry["duration_s"] = float(ev["duration_s"])
+            yield entry
         elif kind == "changes":                      # the files a turn changed, as the web interface recorded them
             yield {"kind": "changes", "files": ev.get("files") or [], "commit": ev.get("commit"), "to": ev.get("to")}
         elif kind == "rewind":

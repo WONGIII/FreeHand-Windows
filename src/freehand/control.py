@@ -218,7 +218,10 @@ def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0
         elif k == "assistant":
             out.append({"type": "assistant", "text": e["text"], "at": e.get("ts")})
         elif k == "reasoning":
-            out.append({"type": "thought", "text": e["text"], "at": e.get("ts")})
+            entry = {"type": "thought", "text": e["text"], "at": e.get("ts")}
+            if isinstance(e.get("duration_s"), (int, float)):
+                entry["seconds"] = e["duration_s"]
+            out.append(entry)
         elif k == "finish":
             out.append({"type": "finish", "summary": e["summary"], "at": e.get("ts")})
         elif k == "edit":

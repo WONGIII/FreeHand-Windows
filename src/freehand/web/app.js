@@ -969,7 +969,7 @@ function foldRun(nodes, took, live = false) {
   const answer = lastOf(".say:not(.think)");
   const inside = live ? all.filter((n) => n.matches(WORK))
     : work < 0 ? [] : all.slice(0, answer > work ? answer : work + 1)
-      .filter((n) => !n.matches(".note:not(.viewed):not(.logline), .think"));
+      .filter((n) => !n.matches(".note:not(.viewed):not(.logline)"));
   if (!live && !inside.length) { box?.remove(); return; }   // a reply and nothing else
   if (!box) {
     box = el("details", "turn");
@@ -1665,13 +1665,24 @@ const thoughtLine = (raw) => {
 function updateThought(state, raw, live) {
   state.raw = raw;
   state.live = Boolean(live);
-  state.label.textContent = thoughtLine(raw)
-    || (document.documentElement.lang === "zh-CN" ? "思考中…" : "Thinking…");
+  const zh = document.documentElement.lang === "zh-CN";
+  if (live) {
+    if (state.startedAt == null) state.startedAt = Date.now();
+    state.label.textContent = thoughtLine(raw) || (zh ? "思考中…" : "Thinking…");
+  } else {
+    if (state.seconds == null && state.startedAt != null) {
+      state.seconds = Math.max(1, Math.round((Date.now() - state.startedAt) / 1000));
+    }
+    const seconds = state.seconds == null ? null : Math.max(1, Math.round(state.seconds));
+    state.label.textContent = seconds != null
+      ? (zh ? `已思考 ${seconds} 秒` : `Thought for ${seconds}s`)
+      : (zh ? "已思考" : "Thought");
+  }
   state.label.classList.toggle("shimmer", Boolean(live));
   state.text.textContent = raw;
   state.node.classList.toggle("live", Boolean(live));
 }
-function thoughtNode(raw = "", live = false) {
+function thoughtNode(raw = "", live = false, seconds = null) {
   const node = el("details", "think");
   const head = el("summary");
   const label = el("span", "think-label");
@@ -1680,7 +1691,8 @@ function thoughtNode(raw = "", live = false) {
   const text = el("div", "think-text");
   body.append(text);
   node.append(head, body);
-  const state = { node, label, body, text, raw: "", live: false };
+  const state = { node, label, body, text, raw: "", live: false,
+    startedAt: live ? Date.now() : null, seconds };
   updateThought(state, raw, live);
   return state;
 }
@@ -2007,7 +2019,8 @@ function showEvent(ev) {
       settleThought();
       const raw = String(ev.text || "");
       if (!raw.trim()) break;
-      add(thoughtNode(raw, false).node);
+      const seconds = ev.seconds == null ? null : Number(ev.seconds);
+      add(thoughtNode(raw, false, Number.isFinite(seconds) ? seconds : null).node);
       break;
     }
     case "usage":

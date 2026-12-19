@@ -448,8 +448,7 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
 .think .think-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .think:not([open]) > .think-body { display: none; }
 .think-body { margin: 6px 0 8px 12px; padding-left: 12px; border-left: 2px solid var(--hair); color: var(--muted);
-  font-size: 13px; line-height: 1.6; max-height: min(320px, 45vh); overflow: auto; overscroll-behavior: contain;
-  scrollbar-width: thin; }
+  font-size: 13px; line-height: 1.6; }
 .think-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .code { margin: 12px 0; border: 1px solid var(--hair); border-radius: 10px; background: var(--codebg);
         overflow: hidden; }
