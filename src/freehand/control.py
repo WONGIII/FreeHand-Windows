@@ -219,8 +219,9 @@ def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0
             out.append({"type": "assistant", "text": e["text"], "at": e.get("ts")})
         elif k == "reasoning":
             entry = {"type": "thought", "text": e["text"], "at": e.get("ts")}
-            if isinstance(e.get("duration_s"), (int, float)):
-                entry["seconds"] = e["duration_s"]
+            duration = e.get("duration_s")
+            if isinstance(duration, (int, float)) and duration > 0:
+                entry["seconds"] = duration
             out.append(entry)
         elif k == "finish":
             out.append({"type": "finish", "summary": e["summary"], "at": e.get("ts")})
@@ -544,7 +545,9 @@ class Controller:
             if self.retry:
                 self.emit({"type": "retry_end"})
             event, d = data["event"], data["data"]
-            if event == "response.output_text.delta":
+            if event == "response.reasoning_summary_part.added":
+                self.emit({"type": "reasoning_part"})
+            elif event == "response.output_text.delta":
                 self._said += d.get("delta", "")
                 self.emit({"type": "text", "delta": d.get("delta", "")})
             elif event == "response.reasoning_summary_text.delta":

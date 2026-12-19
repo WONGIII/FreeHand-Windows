@@ -741,8 +741,8 @@ class Agent:
             "session_id": uuid.uuid4().hex, "auth": None,
         }
         self.stream_listener: Callable[[str, dict[str, Any]], Any] | None = None   # sees every streamed event
-        self._pending_summaries: list[tuple[str, float | None]] = []
-        self._reasoning_t0: float | None = None
+        self._pending_summaries: list[str] = []
+        self._reasoning_last_at: float | None = None
         self._cancel = threading.Event()     # set by cancel() from another thread; checked at every step
         self._cancel_lock = threading.Lock() # synchronizes cancel() with _proc / _abort registration
         self._proc: subprocess.Popen | None = None    # the running bash command, so cancel() can kill it
@@ -894,19 +894,15 @@ class Agent:
                 if self._stream_first_at is None:
                     self._stream_first_at = at
                 self._stream_last_at = at
+                if kind == "response.reasoning_summary_text.delta":
+                    self._reasoning_last_at = at
         if kind == "response.reasoning_summary_text.delta":
-            delta = str(data.get("delta") or "")
-            if delta and self._reasoning_t0 is None:
-                self._reasoning_t0 = now()
-            self._summary += delta
-        elif kind == "response.reasoning_summary_part.done":
-            if self._summary:
-                self.trace.note(self._req, "summary", text=self._summary)
-                # A failed attempt's thoughts must not reappear after reloading the conversation.
-                elapsed = round(max(0.0, now() - self._reasoning_t0), 1) if self._reasoning_t0 else None
-                self._pending_summaries.append((self._summary[:20000], elapsed))
-                self._summary = ""
-            self._reasoning_t0 = None
+            self._summary += str(data.get("delta") or "")
+        elif kind == "response.reasoning_summary_part.done" and self._summary:
+            self.trace.note(self._req, "summary", text=self._summary)
+            # A failed attempt's thoughts must not reappear after reloading the conversation.
+            self._pending_summaries.append(self._summary[:20000])
+            self._summary = ""
         if self.stream_listener:
             self.stream_listener(kind, data)
         self.observe("stream", event=kind, data=data)
@@ -1174,7 +1170,7 @@ class Agent:
         t1 = now()
         self._req, self._summary = None, ""
         self._stream_first_at = self._stream_last_at = None
-        self._reasoning_t0 = None
+        self._reasoning_last_at = None
         self._pending_summaries = []
         self._response_started = False
         self._last_transport = "http"
@@ -1188,13 +1184,16 @@ class Agent:
         out["_latency_s"] = now() - t1
         first, last = self._stream_first_at, self._stream_last_at
         out["_decode_s"] = max(0.0, last - first) if first is not None and last is not None else 0.0
+        if self._pending_summaries:
+            reasoning_s = (round(max(0.0, self._reasoning_last_at - t1), 1)
+                           if self._reasoning_last_at is not None else None)
+            text = "\n\n".join(part.strip("\n") for part in self._pending_summaries if part.strip())
+            self.journal("reasoning", text=text,
+                         **({"duration_s": reasoning_s} if reasoning_s else {}))
+            self._pending_summaries = []
         self._outcome(True, latency_s=round(out["_latency_s"], 3), status=out.get("status"),
                       output=out.get("output"), usage=out.get("usage"),
                       **{k: out[k] for k in ("incomplete_details", "refusal", "stop_reason") if out.get(k)})
-        for summary, elapsed in self._pending_summaries:
-            self.journal("reasoning", text=summary,
-                         **({"duration_s": elapsed} if elapsed is not None else {}))
-        self._pending_summaries = []
         return out
 
     def _send_request(self, token: str | None, kind: str) -> dict[str, Any]:

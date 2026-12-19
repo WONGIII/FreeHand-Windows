@@ -92,6 +92,14 @@ def timeline(d: Path, events: Iterable[dict[str, Any]] | None = None, first: int
     changes, step, turn_end. A rewind (Esc Esc) takes back everything from the message it went back before."""
     out: list[dict[str, Any]] = []
     for e in _timeline(d, journal(d) if events is None else events):
+        if e["kind"] == "reasoning" and out and out[-1]["kind"] == "reasoning":
+            prev = out[-1]
+            if e["text"].strip():
+                prev["text"] = (prev["text"].rstrip() + "\n\n" + e["text"].lstrip()
+                                if prev["text"].strip() else e["text"])
+            if isinstance(e.get("duration_s"), (int, float)):
+                prev["duration_s"] = round(float(prev.get("duration_s") or 0) + float(e["duration_s"]), 1)
+            continue
         if e["kind"] != "rewind":
             out.append(e)
             continue

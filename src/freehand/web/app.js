@@ -87,7 +87,8 @@ const activityGlyph = () => {
 const desktop = window.freehandDesktop || null;
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 const view = {
-  cwd: undefined, overview: null, session: null, state: null, stream: null, text: null, think: null, tool: null,
+  cwd: undefined, overview: null, session: null, state: null, stream: null, text: null, think: null,
+  modelCallAt: null, tool: null,
   group: null, working: null, pendingRender: false, paced: new Set(), waiting: [], images: [], turnStart: 0,
   label: "", workDescription: "", filter: "",
   editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
@@ -967,7 +968,7 @@ function foldRun(nodes, took, live = false) {
   const lastOf = (selector) => all.reduce((at, node, i) => (node.matches(selector) ? i : at), -1);
   const work = lastOf(WORK);
   const answer = lastOf(".say:not(.think)");
-  const inside = live ? all.filter((n) => n.matches(WORK))
+  const inside = live ? (work < 0 ? [] : all.filter((n) => n.matches(WORK) || n.matches(".think")))
     : work < 0 ? [] : all.slice(0, answer > work ? answer : work + 1)
       .filter((n) => !n.matches(".note:not(.viewed):not(.logline)"));
   if (!live && !inside.length) { box?.remove(); return; }   // a reply and nothing else
@@ -1682,7 +1683,7 @@ function updateThought(state, raw, live) {
   state.text.textContent = raw;
   state.node.classList.toggle("live", Boolean(live));
 }
-function thoughtNode(raw = "", live = false, seconds = null) {
+function thoughtNode(raw = "", live = false, seconds = null, startedAt = null) {
   const node = el("details", "think");
   const head = el("summary");
   const label = el("span", "think-label");
@@ -1692,7 +1693,7 @@ function thoughtNode(raw = "", live = false, seconds = null) {
   body.append(text);
   node.append(head, body);
   const state = { node, label, body, text, raw: "", live: false,
-    startedAt: live ? Date.now() : null, seconds };
+    startedAt: live ? (startedAt ?? Date.now()) : null, seconds };
   updateThought(state, raw, live);
   return state;
 }
@@ -1978,6 +1979,7 @@ function showEvent(ev) {
     }
     case "model_call":
       view.callNodes = new Set();
+      view.modelCallAt = Date.now();
       view.retry = null;
       drawRetry();
       // the message is on disk by now (the request is being made), so the sidebar can list and order it
@@ -2005,16 +2007,22 @@ function showEvent(ev) {
     case "reasoning": {
       if (view.replaying) break;
       if (!view.think) {
-        const thought = thoughtNode("", true);
+        const thought = thoughtNode("", true, null, view.modelCallAt || Date.now());
         view.think = thought;
         add(thought.node);
         view.callNodes?.add(thought.node);
         freshly(thought.node);
+        if (atWork(view.state)) foldLive();
       }
       updateThought(view.think, view.think.raw + String(ev.delta || ""), true);
       if (nearBottom()) toBottom(); else syncLatest();
       break;
     }
+    case "reasoning_part":
+      if (view.think && view.think.raw.trim()) {
+        updateThought(view.think, view.think.raw + "\n\n", true);
+      }
+      break;
     case "thought": {
       settleThought();
       const raw = String(ev.text || "");
@@ -2029,7 +2037,6 @@ function showEvent(ev) {
     case "block_end":
       // Providers can split one reply across text items, even inside a Markdown fence.
       // Finish the pacing, but let the next text item resume the same Markdown source and node.
-      settleThought();
       if (view.text) {
         view.text.node.dataset.raw = view.text.raw;
         closePaced(view.text);
@@ -3888,7 +3895,7 @@ function clearSession(loading = false) {
   stopListening();
   clearTimeout(view.retryTimer);
   Object.assign(view, { retry: null, callNodes: new Set(), session: null, stream: null,
-    text: null, think: null, tool: null, group: null, waiting: [],
+    text: null, think: null, modelCallAt: null, tool: null, group: null, waiting: [],
                        userMessages: new Set(), sent: [], workDescription: "" });
   bringDraft();
   setWorking(false);

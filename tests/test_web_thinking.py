@@ -39,10 +39,10 @@ def test_live_reasoning_streams_into_a_collapsed_block_with_the_latest_line_and_
     assert page.eval("log.querySelector('.think-body').getBoundingClientRect().height") > 0
     assert page.eval("log.querySelector('.think-text').textContent").endswith("Newest line")
     show(page, {"type": "block_end"})
-    page.wait_for("!log.querySelector('.think-label').classList.contains('shimmer')")
-    assert DURATION.match(page.eval(f"{label}.textContent"))
     show(page, {"type": "text", "delta": "Tests pass."})
     page.wait_for("Boolean(log.querySelector('.say:not(.think)'))")
+    page.wait_for("!log.querySelector('.think-label').classList.contains('shimmer')")
+    assert DURATION.match(page.eval(f"{label}.textContent"))
     classes = ("[...log.children].map(n => n.matches('.you') ? 'you' : n.matches('.think') ? 'think' : "
                "n.matches('.say') ? 'say' : n.className).slice(0, 3)")
     assert page.eval(classes) == ["you", "think", "say"]
@@ -50,6 +50,24 @@ def test_live_reasoning_streams_into_a_collapsed_block_with_the_latest_line_and_
     page.eval("setState({...view.state, busy: false}); show(" + json.dumps({"type": "turn_end", "status": "done"}) + ")")
     assert page.eval("log.querySelectorAll('.turn .think').length") == 0
     assert page.eval("log.querySelectorAll('.think').length") == 1
+
+
+def test_reasoning_parts_of_one_call_merge_into_one_thought_block(page):
+    begin(page)
+    show(page, {"type": "reasoning_part"})
+    show(page, {"type": "reasoning", "delta": "**First part**" + NL + "line one"})
+    show(page, {"type": "block_end"})
+    show(page, {"type": "reasoning_part"})
+    show(page, {"type": "reasoning", "delta": "**Second part**" + NL + "line two"})
+    show(page, {"type": "block_end"})
+    assert page.eval("document.querySelectorAll('.think').length") == 1
+    text = page.eval("log.querySelector('.think-text').textContent")
+    assert "line one" in text and "line two" in text and (NL + NL) in text
+    assert page.eval("log.querySelector('.think-label').textContent") == "line two"
+    show(page, {"type": "text", "delta": "Answer."})
+    page.wait_for("Boolean(log.querySelector('.say:not(.think)'))")
+    assert page.eval("document.querySelectorAll('.think').length") == 1
+    assert DURATION.match(page.eval("log.querySelector('.think-label').textContent"))
 
 
 def test_thoughts_fold_into_the_worked_run_in_chronological_order_and_collapse_with_it(page):
