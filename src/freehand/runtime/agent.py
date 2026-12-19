@@ -732,7 +732,7 @@ class Agent:
             "turn": 0, "t0": now(), "status": "running", "finish_summary": None, "model_calls": 0,
             "input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0,
             "cost_usd": 0.0,
-            "last_context_tokens": 0, "last_tokens_per_s": 0.0, "model_latency_s": 0.0,
+            "last_context_tokens": 0, "output_time_s": 0.0, "model_latency_s": 0.0,
             "throttle_waits": 0, "throttle_wait_s": 0.0,
             "tool_calls": 0, "bash_calls": 0, "patches": 0, "images": 0,
             "restarts": 0, "crashes": 0, "transcript_edits": 0, "config_reloads": 0, "prompt_reloads": 0,
@@ -1101,6 +1101,9 @@ class Agent:
         if not meta:
             return False
         self.meta.update(meta)
+        if "output_time_s" not in meta and self.meta.get("output_tokens"):
+            # Sessions from before output_time_s: their summed request time is the closest estimate.
+            self.meta["output_time_s"] = float(self.meta.get("model_latency_s") or 0.0)
         self.edited_pending = bool(self.meta.get("transcript_edit_pending"))
         p = self.h / "transcript.json"
         if p.exists():
@@ -1433,7 +1436,7 @@ class Agent:
             decode_s = float(resp.get("_decode_s") or 0.0)
             span = decode_s if decode_s >= 0.05 else float(resp.get("_latency_s") or 0.0)
             if span > 0:
-                m["last_tokens_per_s"] = round(out / span, 1)
+                m["output_time_s"] = round(float(m.get("output_time_s") or 0.0) + span, 3)
         self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,
                      **({"purpose": "compaction"} if self._compacting else {}),
                      status=resp.get("status"), input_tokens=inp, cached_tokens=cached,

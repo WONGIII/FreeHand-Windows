@@ -164,7 +164,19 @@ def test_session_state_and_events_report_usage_totals_and_output_speed(tmp_path,
     assert updates[-1]["tokens_per_s"] > 0
     status, data = client.request(f"/api/sessions/{sid}")
     assert status == 200
-    assert data["state"]["usage"] == updates[-1]["usage"] and data["state"]["tokens_per_s"] > 0
+    first = data["state"]
+    assert first["usage"] == updates[-1]["usage"] and first["tokens_per_s"] > 0
+    meta = json.loads((session.sessions_dir() / sid / ".state" / "meta.json").read_text(encoding="utf-8"))
+    assert meta["output_time_s"] > 0
+    # the session-wide speed is computed from persisted totals, so a restarted service shows the same value
+    again = Client(tmp_path)
+    try:
+        status, restored = again.request(f"/api/sessions/{sid}")
+        assert status == 200
+        assert restored["state"]["usage"] == first["usage"]
+        assert restored["state"]["tokens_per_s"] == first["tokens_per_s"]
+    finally:
+        again.close()
 
 
 def test_a_long_first_message_names_its_session_up_to_a_word_with_an_ellipsis():

@@ -93,7 +93,7 @@ const view = {
   editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
   userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], projectsShown: 0,
   busyIds: null, changes: null, retry: null, retryTimer: null, callNodes: new Set(), assetTicket: "",
-  assetTimer: null, speed: null, speedReported: 0,
+  assetTimer: null,
 };
 // What only this browser needs to remember (which projects are folded): gone in a private window, and that is fine.
 const recall = (key, fallback) => {
@@ -1160,7 +1160,6 @@ function tick() {
     title.classList.toggle("model-status", Boolean(liveDescription() && !view.state?.stopping));
     title.textContent = liveLabel();
   }
-  drawSpeed();
   const boxes = log.querySelectorAll(".turn.live > summary > .took");
   const took = boxes[boxes.length - 1];
   if (took && view.turnStart) took.textContent = duration((Date.now() - view.turnStart) / 1000);
@@ -1714,29 +1713,10 @@ function usageData() {
   return { input, output, cached, total, used, window, share: window > 0 ? Math.min(1, used / window) : null };
 }
 const pctText = (share) => `${(share * 100).toFixed(1)}%`;
-function estimateTokens(text) {
-  let ascii = 0, other = 0;
-  for (const ch of String(text || "")) { if (ch.codePointAt(0) < 128) ascii += 1; else other += 1; }
-  return ascii / 4 + other;
-}
-function feedSpeed(delta) {
-  if (!delta) return;
-  const now = Date.now();
-  const speed = view.speed || (view.speed = { since: now, tokens: 0, at: now });
-  speed.tokens += estimateTokens(delta);
-  speed.at = now;
-  drawSpeed();
-}
-function liveSpeed() {
-  const speed = view.speed;
-  if (!speed || !(speed.tokens > 0) || Date.now() - speed.at > 5000) return 0;
-  return speed.tokens / Math.max((Date.now() - speed.since) / 1000, 0.05);
-}
 function drawSpeed() {
   const node = $("speed");
-  const busy = Boolean(view.state && view.state.busy);
-  const rate = busy ? (liveSpeed() || Number(view.speedReported) || 0) : 0;
-  if (!busy || !(rate > 0)) {
+  const rate = Number(view.state?.tokens_per_s) || 0;
+  if (!(rate > 0)) {
     if (!node.hidden) { node.hidden = true; node.textContent = ""; }
     return;
   }
@@ -1786,7 +1766,7 @@ function drawUsageChip() {
   const share = data.share;
   btn.style.setProperty("--usage-pct", String(share === null ? 0 : share * 100));
   const tone = share !== null && share >= 0.95 ? "var(--red)" : share !== null && share >= 0.85 ? "var(--amber)"
-    : "var(--accent)";
+    : "var(--muted)";
   btn.style.setProperty("--usage-color", tone);
   btn.replaceChildren(el("span", "usage-meter"),
     el("span", "usage-pct", share === null ? tokenAmount(data.used) : pctText(share)));
@@ -1874,7 +1854,6 @@ function showEvent(ev) {
       if (!view.replaying) removeWaiting(ev);
       if (view.sentPics && !ev.queued && !ev.pics) { ev = { ...ev, pics: view.sentPics }; view.sentPics = null; }
       if (!ev.queued) {
-        if (!view.replaying) { view.speed = null; view.speedReported = 0; drawSpeed(); }
         foldTurn(before);
         view.workDescription = "";
       }
@@ -1952,8 +1931,6 @@ function showEvent(ev) {
     case "model_call":
       view.callNodes = new Set();
       view.retry = null;
-      view.speed = null;
-      drawSpeed();
       drawRetry();
       // the message is on disk by now (the request is being made), so the sidebar can list and order it
       if (view.relist) { view.relist = false; loadOverview().catch(() => {}); }
@@ -1969,7 +1946,6 @@ function showEvent(ev) {
         if (!view.replaying) freshly(node);           // it comes in softly, then grows as it is written
       }
       feed(view.text, ev.delta);
-      feedSpeed(ev.delta);
       working("writing");
       break;
     case "assistant":
@@ -1980,14 +1956,9 @@ function showEvent(ev) {
     case "reasoning":
     case "thought":
       // Work is described by tool titles; keep reasoning in session data, not in the conversation UI.
-      feedSpeed(ev.delta);
       break;
     case "usage":
-      view.speed = null;
-      if (ev.state) {
-        view.speedReported = Number(ev.state.tokens_per_s) || 0;
-        setState(ev.state);
-      } else drawUsage();
+      if (ev.state) setState(ev.state); else drawUsage();
       break;
     case "block_end":
       // Providers can split one reply across text items, even inside a Markdown fence.
@@ -3849,7 +3820,7 @@ function clearSession(loading = false) {
   stopListening();
   clearTimeout(view.retryTimer);
   Object.assign(view, { retry: null, callNodes: new Set(), session: null, stream: null,
-    text: null, tool: null, group: null, waiting: [], speed: null, speedReported: 0,
+    text: null, tool: null, group: null, waiting: [],
                        userMessages: new Set(), sent: [], workDescription: "" });
   bringDraft();
   setWorking(false);
@@ -3903,8 +3874,6 @@ async function openSession(id, carry = false) {
   keep("freehand.lastSession", id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
   setState(null);
-  view.speed = null;
-  view.speedReported = Number(data.state?.tokens_per_s) || 0;
   drawHistory(data.history, atWork(data.state), data.older, data.previews);
   setState(data.state);
   window.freehandSuggestions?.resume();
@@ -4606,8 +4575,6 @@ async function send(mode = "steer") {
       }
     } else {
       view.turnStart = Date.now();
-      view.speed = null;
-      view.speedReported = 0;
       // The event stream can finish a fast turn before its HTTP acknowledgement reaches this window.
       if (view.state === sentState) setState({ ...view.state, busy: true, stopping: false });
       loadOverview().catch(() => {});                 // on the sidebar's list from its first message

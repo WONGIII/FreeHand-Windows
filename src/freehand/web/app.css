@@ -631,12 +631,14 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 #composer .bar .speed { display: inline-flex; align-items: center; gap: 5px; flex: none; margin-bottom: 1px;
   color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #composer .bar .speed::before { content: ""; width: 11px; height: 11px; flex: none; border-radius: 50%;
-  border: 1.5px solid var(--hair); border-top-color: var(--accent); animation: speed-spin .8s linear infinite; }
+  border: 1.5px solid var(--hair); }
+#composer.busy .bar .speed::before { border-top-color: var(--muted); animation: speed-spin .8s linear infinite; }
+#composer:not(.busy) .bar .speed::before { display: none; }
 @keyframes speed-spin { to { transform: rotate(360deg); } }
 #composer .bar #usage { display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; padding-inline: 7px;
   font-variant-numeric: tabular-nums; }
 #composer .bar #usage .usage-meter { width: 13px; height: 13px; flex: none; border-radius: 50%;
-  background: conic-gradient(var(--usage-color, var(--accent)) calc(var(--usage-pct, 0) * 3.6deg), var(--hair) 0);
+  background: conic-gradient(var(--usage-color, var(--muted)) calc(var(--usage-pct, 0) * 3.6deg), var(--hair) 0);
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
   mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); }
 #composer .bar #usage .usage-pct { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -1644,7 +1646,7 @@ dialog.settings .usage-model .amount { text-align: right; font-size: 13.5px; fon
 .usage-pop .usage-title { color: var(--ink); font-weight: 600; font-size: 13px; white-space: nowrap; }
 .usage-pop .usage-figure { color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .usage-pop .usage-bar { height: 5px; border-radius: 999px; background: var(--fill); overflow: hidden; }
-.usage-pop .usage-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent);
+.usage-pop .usage-bar i { display: block; height: 100%; border-radius: inherit; background: var(--muted);
   transition: width .2s ease; }
 .usage-pop .usage-rows { display: flex; flex-direction: column; gap: 7px; }
 .usage-pop .usage-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px;

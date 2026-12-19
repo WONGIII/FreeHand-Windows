@@ -1,4 +1,4 @@
-"""The composer shows the context window and generation speed; its panel totals what the session used."""
+"""The composer shows the session's context window and average generation speed; its panel totals what it used."""
 from __future__ import annotations
 
 import json
@@ -31,10 +31,16 @@ def test_composer_shows_context_window_tokens_and_speed(client, chrome_page):
     sid = wb.create(client)
     start(chrome_page, client, sid)
     chrome_page.set_viewport(1440, 900)
+    assert chrome_page.eval("$('speed').hidden") is True              # no model call yet: no speed
     with_state(chrome_page, **BASE)
     assert chrome_page.eval("$('usage').hidden") is False
     assert chrome_page.eval("$('usage').textContent") == "22.1%"
-    assert chrome_page.eval("$('speed').hidden") is True              # idle: no speed to show
+    assert chrome_page.eval("$('speed').hidden") is False             # shown while idle too
+    assert chrome_page.eval("$('speed').textContent") == "259.8 tok/s"
+    # the ring uses the composer's neutral grey, not the accent blue
+    meter_filter = "getComputedStyle($('usage').querySelector('.usage-meter')).backgroundImage"
+    muted = chrome_page.eval("getComputedStyle($('usage').querySelector('.usage-pct')).color")
+    assert muted in chrome_page.eval(meter_filter)
 
     ui.click(chrome_page, "#usage")
     chrome_page.wait_for("Boolean(document.querySelector('.pop.usage-pop'))")
@@ -61,29 +67,28 @@ def test_composer_shows_context_window_tokens_and_speed(client, chrome_page):
     chrome_page.wait_for("!document.querySelector('.pop.usage-pop')")
     assert chrome_page.eval("$('usage').getAttribute('aria-expanded')") == "false"
 
-    # while the model works: live deltas feed the speed, and a usage event updates the panel in place
-    chrome_page.eval("log.querySelector('.welcome')?.remove()")
-    with_state(chrome_page, busy=True, tokens_per_s=0)
-    chrome_page.eval("showEvent({type: 'model_call'}); "
-                     "showEvent({type: 'text', delta: 'word '.repeat(200)}); true")
-    chrome_page.wait_for("!$('speed').hidden && /^\\d+\\.\\d tok\\/s$/.test($('speed').textContent)")
+    # a usage event updates both the session speed and the panel while it is open, idle or working
+    with_state(chrome_page, busy=True)
     chrome_page.eval("""showEvent({type: 'usage', state: {...view.state, busy: true, context_tokens: 500000,
       tokens_per_s: 123.4, usage: {...view.state.usage, input_tokens: 300000000, cached_tokens: 299700000,
       output_tokens: 600000, total_tokens: 300600000}}}); true""")
     chrome_page.wait_for("$('speed').textContent === '123.4 tok/s'")
+    assert chrome_page.eval("$('speed').hidden") is False
     assert chrome_page.eval("$('usage').textContent") == "50.0%"
     ui.click(chrome_page, "#usage")
     chrome_page.wait_for("Boolean(document.querySelector('.pop.usage-pop'))")
     assert chrome_page.eval("document.querySelector('.usage-figure').textContent") == "500K / 1.0M (50.0%)"
     assert rows(chrome_page)[-1] == ["Average cache hit rate", "99.9%"]
     with_state(chrome_page, busy=False)
-    assert chrome_page.eval("$('speed').hidden") is True
+    assert chrome_page.eval("$('speed').hidden") is False             # still shown after the turn ends
+    assert chrome_page.eval("$('speed').textContent") == "123.4 tok/s"
 
     # a narrow window keeps the bar, the popover and the page in bounds
     chrome_page.eval("closeMenus()")
     chrome_page.set_viewport(390, 800)
-    with_state(chrome_page, busy=True, tokens_per_s=259.8)
+    with_state(chrome_page, busy=False, tokens_per_s=259.8)
     chrome_page.wait_for("!$('speed').hidden")
+    chrome_page.wait_for("$('speed').textContent === '259.8 tok/s'")
     assert chrome_page.eval("document.documentElement.scrollWidth <= innerWidth")
     ui.click(chrome_page, "#usage")
     chrome_page.wait_for("Boolean(document.querySelector('.pop.usage-pop'))")

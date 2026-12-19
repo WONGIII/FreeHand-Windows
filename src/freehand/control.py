@@ -397,6 +397,9 @@ class Controller:
         """What an interface shows around the conversation: the model, the context, the cost."""
         cfg, m = self.agent.cfg, self.agent.meta
         info = session.info(self.dir)
+        output_time = float(m.get("output_time_s") or 0.0) or float(m.get("model_latency_s") or 0.0)
+        tokens_per_s = (round(int(m.get("output_tokens") or 0) / output_time, 1)
+                        if output_time > 0 and m.get("output_tokens") else 0.0)
         with self.lock:
             queued, waiting = list(self.queued), list(self.waiting)
         return {"id": self.dir.name, "title": info.get("title") or "", "cwd": str(self.cwd), "busy": self.busy,
@@ -420,7 +423,7 @@ class Controller:
                           "cached_tokens": int(m.get("cached_tokens") or 0),
                           "cache_write_tokens": int(m.get("cache_write_tokens") or 0),
                           "total_tokens": int(m.get("input_tokens") or 0) + int(m.get("output_tokens") or 0)},
-                "tokens_per_s": float(m.get("last_tokens_per_s") or 0),
+                "tokens_per_s": tokens_per_s,
                 "model_calls": m.get("model_calls", 0),
                 "since": self.asked_at if self.busy else self.elsewhere_since if self.elsewhere else None,
                 "steer": bool(hasattr(self.agent.provider, "steerable") and self.agent.provider.steerable(self.agent)),
