@@ -37,6 +37,14 @@ def test_composer_shows_context_window_tokens_and_speed(client, chrome_page):
     assert chrome_page.eval("$('usage').textContent") == "22.1%"
     assert chrome_page.eval("$('speed').hidden") is False             # shown while idle too
     assert chrome_page.eval("$('speed').textContent") == "259.8 tok/s"
+    # the speed sits on the same line as the context meter and model, not below them
+    centers = chrome_page.eval("""['#speed', '#usage .usage-pct', '#model .name'].map(sel => {
+      const node = document.querySelector(sel), range = document.createRange();
+      range.selectNodeContents(node);
+      const box = range.getBoundingClientRect();
+      return +((box.top + box.bottom) / 2).toFixed(1);
+    })""")
+    assert max(centers) - min(centers) <= 1.0, centers
     # the ring uses the composer's neutral grey, not the accent blue
     meter_filter = "getComputedStyle($('usage').querySelector('.usage-meter')).backgroundImage"
     muted = chrome_page.eval("getComputedStyle($('usage').querySelector('.usage-pct')).color")
